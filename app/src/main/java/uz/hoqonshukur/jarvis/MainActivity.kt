@@ -1,0 +1,354 @@
+package uz.hoqonshukur.jarvis
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.view.Gravity
+import android.widget.*
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import uz.hoqonshukur.jarvis.core.JarvisLogBus
+import uz.hoqonshukur.jarvis.core.JarvisPrefs
+import uz.hoqonshukur.jarvis.core.OfflineFastBrain
+import uz.hoqonshukur.jarvis.core.VoiceEngine
+import uz.hoqonshukur.jarvis.service.JarvisAccessibilityService
+import uz.hoqonshukur.jarvis.service.JarvisHudService
+import uz.hoqonshukur.jarvis.ui.ArcReactorView
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var prefs: JarvisPrefs
+    private lateinit var voiceEngine: VoiceEngine
+    private lateinit var brain: OfflineFastBrain
+
+    private lateinit var reactorView: ArcReactorView
+    private lateinit var statusText: TextView
+    private lateinit var logText: TextView
+    private lateinit var logScroll: ScrollView
+    private lateinit var modeBtn: Button
+    private lateinit var hudBtn: Button
+    private lateinit var permBadge: TextView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        prefs = JarvisPrefs(this)
+        voiceEngine = VoiceEngine(this)
+        brain = OfflineFastBrain(this)
+
+        buildUi()
+        requestBasicPermissions()
+
+        JarvisLogBus.listener = { entry ->
+            runOnUiThread { appendLog(entry) }
+        }
+
+        appendLog("[TIZIM] J.A.R.V.I.S. Mobile v1.0 PRO tayyor.")
+        appendLog("[MUALLIF] Hoqon Shukur | Oflayn miya faol.")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshStatusBadges()
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun makeCardBg(borderColor: Int, fillColor: Int = Color.parseColor("#0C1829")): GradientDrawable {
+        return GradientDrawable().apply {
+            setColor(fillColor)
+            cornerRadius = dp(14).toFloat()
+            setStroke(dp(1), borderColor)
+        }
+    }
+
+    private fun buildUi() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#050B14"))
+            setPadding(dp(16), dp(20), dp(16), dp(16))
+        }
+
+        val title = TextView(this).apply {
+            text = "J.A.R.V.I.S. MOBILE PRO"
+            textSize = 21f
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            setTextColor(Color.parseColor("#00F0FF"))
+            gravity = Gravity.CENTER
+        }
+        val subtitle = TextView(this).apply {
+            text = "Muallif: Hoqon Shukur  •  1-kun (Oflayn Yadro)"
+            textSize = 12f
+            setTextColor(Color.parseColor("#7AA2C7"))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(2), 0, dp(8))
+        }
+
+        permBadge = TextView(this).apply {
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            background = makeCardBg(Color.parseColor("#1D3B58"))
+        }
+
+        reactorView = ArcReactorView(this).apply {
+            isIrodaMode = prefs.isIrodaMode
+            setOnClickListener { startVoiceCommand() }
+        }
+        val reactorParams = LinearLayout.LayoutParams(dp(190), dp(190)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            topMargin = dp(12)
+            bottomMargin = dp(6)
+        }
+
+        statusText = TextView(this).apply {
+            text = "Reaktorni bosing va buyruq bering, shepim"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(10))
+        }
+
+        val logTitle = TextView(this).apply {
+            text = "▸ JONLI MIYA LOGI (REAL-TIME)"
+            textSize = 11f
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            setTextColor(Color.parseColor("#00F0FF"))
+            setPadding(dp(4), dp(4), 0, dp(4))
+        }
+
+        logText = TextView(this).apply {
+            textSize = 11.5f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.parseColor("#8CF7FF"))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+        }
+        logScroll = ScrollView(this).apply {
+            background = makeCardBg(Color.parseColor("#164E63"), Color.parseColor("#07111F"))
+            addView(logText)
+        }
+        val logParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+        )
+
+        val inputRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, dp(8))
+        }
+        val inputBox = EditText(this).apply {
+            hint = "Yozib sinash: telegramni och..."
+            setHintTextColor(Color.parseColor("#4B6B88"))
+            setTextColor(Color.WHITE)
+            textSize = 13.5f
+            background = makeCardBg(Color.parseColor("#1D4E78"))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            isSingleLine = true
+        }
+        val sendBtn = Button(this).apply {
+            text = "Bajar"
+            setTextColor(Color.parseColor("#050B14"))
+            background = makeCardBg(Color.parseColor("#00F0FF"), Color.parseColor("#00F0FF"))
+            setOnClickListener {
+                val cmd = inputBox.text.toString().trim()
+                if (cmd.isNotEmpty()) {
+                    inputBox.setText("")
+                    executeCommand(cmd)
+                }
+            }
+        }
+        inputRow.addView(inputBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        inputRow.addView(sendBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = dp(8)
+        })
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+
+        modeBtn = Button(this).apply {
+            textSize = 11.5f
+            setTextColor(Color.WHITE)
+            background = makeCardBg(Color.parseColor("#00F0FF"))
+            setOnClickListener {
+                prefs.isIrodaMode = !prefs.isIrodaMode
+                reactorView.isIrodaMode = prefs.isIrodaMode
+                updateModeButton()
+                val msg = if (prefs.isIrodaMode) "Iroda rejimi yoqildi, shepim." else "J.A.R.V.I.S. rejimi yoqildi, shepim."
+                appendLog("[REJIM] ${prefs.getAssistantName()}")
+                voiceEngine.speak(msg)
+            }
+        }
+
+        hudBtn = Button(this).apply {
+            textSize = 11.5f
+            setTextColor(Color.WHITE)
+            background = makeCardBg(Color.parseColor("#00F0FF"))
+            setOnClickListener { toggleFloatingHud() }
+        }
+
+        val permBtn = Button(this).apply {
+            text = "Ruxsatlar"
+            textSize = 11.5f
+            setTextColor(Color.WHITE)
+            background = makeCardBg(Color.parseColor("#F59E0B"))
+            setOnClickListener { showPermissionsDialog() }
+        }
+
+        val btnLp = LinearLayout.LayoutParams(0, dp(46), 1f).apply {
+            leftMargin = dp(4)
+            rightMargin = dp(4)
+        }
+        btnRow.addView(modeBtn, btnLp)
+        btnRow.addView(hudBtn, btnLp)
+        btnRow.addView(permBtn, btnLp)
+
+        root.addView(title)
+        root.addView(subtitle)
+        root.addView(permBadge)
+        root.addView(reactorView, reactorParams)
+        root.addView(statusText)
+        root.addView(logTitle)
+        root.addView(logScroll, logParams)
+        root.addView(inputRow)
+        root.addView(btnRow)
+
+        setContentView(root)
+        updateModeButton()
+        refreshStatusBadges()
+    }
+
+    private fun updateModeButton() {
+        modeBtn.text = if (prefs.isIrodaMode) "IRODA" else "JARVIS"
+        val color = if (prefs.isIrodaMode) Color.parseColor("#E040FB") else Color.parseColor("#00F0FF")
+        modeBtn.background = makeCardBg(color)
+    }
+
+    private fun refreshStatusBadges() {
+        val micOk = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val overlayOk = Settings.canDrawOverlays(this)
+        val accOk = JarvisAccessibilityService.instance != null
+        permBadge.text = "Mikrofon:${if (micOk) "✓" else "✗"}  •  HUD:${if (overlayOk) "✓" else "✗"}  •  Yopish(Acc):${if (accOk) "✓" else "✗"}"
+        permBadge.setTextColor(if (micOk && overlayOk && accOk) Color.parseColor("#22C55E") else Color.parseColor("#FBBF24"))
+        hudBtn.text = if (JarvisHudService.isRunning) "HUD O'chir" else "HUD Yoq"
+    }
+
+    private fun startVoiceCommand() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestBasicPermissions()
+            return
+        }
+        voiceEngine.startListening(
+            onStart = {
+                reactorView.isActive = true
+                statusText.text = "Eshityapman, shepim..."
+            },
+            onResult = { spoken ->
+                reactorView.isActive = false
+                executeCommand(spoken)
+            },
+            onError = { err ->
+                reactorView.isActive = false
+                statusText.text = err
+                appendLog("[XATO] $err")
+            }
+        )
+    }
+
+    private fun executeCommand(cmd: String) {
+        val res = brain.process(cmd)
+        reactorView.isIrodaMode = prefs.isIrodaMode
+        updateModeButton()
+        statusText.text = res.reply
+        appendLog("[OVOZ] \"$cmd\" -> [${res.actionTag}] (${res.elapsedMs}ms)")
+        voiceEngine.speak(res.reply)
+    }
+
+    private fun toggleFloatingHud() {
+        if (JarvisHudService.isRunning) {
+            stopService(Intent(this, JarvisHudService::class.java))
+            hudBtn.text = "HUD Yoq"
+            return
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "Avval 'Boshqa ilovalar ustida ko'rsatish' ruxsatini yoqing", Toast.LENGTH_LONG).show()
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            return
+        }
+        val intent = Intent(this, JarvisHudService::class.java)
+        ContextCompat.startForegroundService(this, intent)
+        hudBtn.text = "HUD O'chir"
+    }
+
+    private fun showPermissionsDialog() {
+        val items = arrayOf(
+            "1. Mikrofon va Kamera ruxsati",
+            "2. Suzuvchi HUD (Boshqa ilovalar ustida)",
+            "3. Maxsus imkoniyatlar (Ilovalarni yopish uchun)",
+            "4. Sinov buyruqlari ro'yxati"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("J.A.R.V.I.S. Sozlash")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> requestBasicPermissions()
+                    1 -> startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                    2 -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    3 -> showCommandsHelp()
+                }
+            }
+            .show()
+    }
+
+    private fun showCommandsHelp() {
+        val help = """
+            • Telegramni och / Telegramni yop
+            • SMS ga kir / Kalkulyatorni och
+            • Hamma ilovalarni yop / Bosh ekranga chiq
+            • Fonarni yoq / Fonarni o'chir
+            • Zaryadim qancha qoldi?
+            • Soat nechchi bo'ldi?
+            • Soat 7 ga budilnik qo'y
+            • Ovozni ko'tar / Ovozni pasaytir
+            • Iroda rejimiga o't / Jarvis rejimiga o't
+            • Seni kim yaratgan?
+        """.trimIndent()
+        AlertDialog.Builder(this)
+            .setTitle("1-kun Oflayn Buyruqlar")
+            .setMessage(help)
+            .setPositiveButton("Tushunarli", null)
+            .show()
+    }
+
+    private fun requestBasicPermissions() {
+        val needed = mutableListOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        ActivityCompat.requestPermissions(this, needed.toTypedArray(), 100)
+    }
+
+    private fun appendLog(line: String) {
+        val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+        logText.append("$time $line\n")
+        logScroll.post { logScroll.fullScroll(ScrollView.FOCUS_DOWN) }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        JarvisLogBus.listener = null
+        voiceEngine.destroy()
+    }
+}
