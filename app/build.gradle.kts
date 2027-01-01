@@ -11,11 +11,26 @@ android {
         applicationId = "uz.hoqonshukur.jarvis"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.3-PRO-SmartVoice"
+        versionCode = 4
+        versionName = "1.4-PRO-TripleVoice"
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            val ks = file("jarvis-dev.jks")
+            if (ks.exists()) {
+                storeFile = ks
+                storePassword = System.getenv("JARVIS_KS_PASS") ?: "jarvis2027"
+                keyAlias = "jarvis"
+                keyPassword = System.getenv("JARVIS_KS_PASS") ?: "jarvis2027"
+            }
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
         }

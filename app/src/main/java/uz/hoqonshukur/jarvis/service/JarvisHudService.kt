@@ -9,7 +9,9 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -27,6 +29,12 @@ class JarvisHudService : Service() {
 
     companion object {
         var isRunning = false
+        @Volatile
+        private var activeInstance: JarvisHudService? = null
+
+        fun syncMode(isIroda: Boolean) {
+            activeInstance?.updateReactorMode(isIroda)
+        }
     }
 
     private lateinit var windowManager: WindowManager
@@ -34,10 +42,12 @@ class JarvisHudService : Service() {
     private lateinit var voiceEngine: VoiceEngine
     private lateinit var brain: OfflineFastBrain
     private lateinit var prefs: JarvisPrefs
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        activeInstance = this
         prefs = JarvisPrefs(this)
         voiceEngine = VoiceEngine(this)
         brain = OfflineFastBrain(this)
@@ -45,6 +55,14 @@ class JarvisHudService : Service() {
 
         startForegroundNotification()
         showFloatingReactor()
+    }
+
+    private fun updateReactorMode(isIroda: Boolean) {
+        mainHandler.post {
+            if (::reactorView.isInitialized) {
+                reactorView.isIrodaMode = isIroda
+            }
+        }
     }
 
     private fun startForegroundNotification() {
@@ -60,7 +78,7 @@ class JarvisHudService : Service() {
         )
 
         val notification: Notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("J.A.R.V.I.S. v1.3 faol (Muallif: Hoqon Shukur)")
+            .setContentTitle("J.A.R.V.I.S. v1.4 faol (Muallif: Hoqon Shukur)")
             .setContentText("Reaktorni qisqa bosing va ovozli buyruq bering, shepim.")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(openIntent)
@@ -158,6 +176,7 @@ class JarvisHudService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         isRunning = false
+        if (activeInstance == this) activeInstance = null
         try {
             windowManager.removeView(reactorView)
         } catch (_: Exception) {}

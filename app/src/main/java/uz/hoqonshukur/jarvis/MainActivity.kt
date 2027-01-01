@@ -55,13 +55,14 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread { appendLog(entry) }
         }
 
-        appendLog("[TIZIM] J.A.R.V.I.S. Mobile v1.3 PRO tayyor.")
-        appendLog("[OVOZ] Onlayn: Sardor / Madina | Aqlli xato-kechirish faol.")
+        appendLog("[TIZIM] J.A.R.V.I.S. Mobile v1.4 PRO tayyor.")
+        appendLog("[OVOZ] 3-qatlamli sof o'zbekcha ovoz (Bing + Edge + Google) faol.")
     }
 
     override fun onResume() {
         super.onResume()
         reactorView.isIrodaMode = prefs.isIrodaMode
+        JarvisHudService.syncMode(prefs.isIrodaMode)
         updateModeButton()
         refreshStatusBadges()
     }
@@ -91,7 +92,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
         }
         val subtitle = TextView(this).apply {
-            text = "Muallif: Hoqon Shukur  •  v1.3 PRO (Sof Oʻzbekcha)"
+            text = "Muallif: Hoqon Shukur  •  v1.4 PRO (3x Sof Oʻzbekcha)"
             textSize = 12f
             setTextColor(Color.parseColor("#7AA2C7"))
             gravity = Gravity.CENTER
@@ -151,7 +152,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(10), 0, dp(8))
         }
         val inputBox = EditText(this).apply {
-            hint = "Sinash: fanardi och / telegramdi chiqib ket..."
+            hint = "Sinash: fanardi och / soat nechchi bo'ldi..."
             setHintTextColor(Color.parseColor("#4B6B88"))
             setTextColor(Color.WHITE)
             textSize = 13.5f
@@ -187,6 +188,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 prefs.isIrodaMode = !prefs.isIrodaMode
                 reactorView.isIrodaMode = prefs.isIrodaMode
+                JarvisHudService.syncMode(prefs.isIrodaMode)
                 updateModeButton()
                 val msg = if (prefs.isIrodaMode) "Iroda rejimi yoqildi, shepim." else "Jarvis rejimi yoqildi, shepim."
                 appendLog("[REJIM] ${prefs.getAssistantName()}")
@@ -272,6 +274,7 @@ class MainActivity : AppCompatActivity() {
     private fun executeCandidates(candidates: List<String>) {
         val (spoken, res) = brain.processBest(candidates)
         reactorView.isIrodaMode = prefs.isIrodaMode
+        JarvisHudService.syncMode(prefs.isIrodaMode)
         updateModeButton()
         statusText.text = res.reply
         appendLog("[OVOZ] \"$spoken\" -> [${res.actionTag}] (${res.elapsedMs}ms)")
@@ -328,7 +331,7 @@ class MainActivity : AppCompatActivity() {
             • Seni kim yaratgan?
         """.trimIndent()
         AlertDialog.Builder(this)
-            .setTitle("v1.3 PRO Buyruqlar")
+            .setTitle("v1.4 PRO Buyruqlar")
             .setMessage(help)
             .setPositiveButton("Tushunarli", null)
             .show()

@@ -4,8 +4,10 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.media.PlaybackParams
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -36,6 +38,9 @@ class VoiceEngine(private val context: Context) {
                 ttsReady = true
             }
         }
+        if (isNetworkAvailable()) {
+            edgeTts.prewarm()
+        }
     }
 
     fun speak(text: String) {
@@ -45,25 +50,24 @@ class VoiceEngine(private val context: Context) {
 
         val isIroda = prefs.isIrodaMode
         val voiceName = if (isIroda) EdgeTtsClient.VOICE_IRODA else EdgeTtsClient.VOICE_JARVIS
-        val shortName = if (isIroda) "Madina" else "Sardor"
         val cleanUzbek = UzbekTextNormalizer.prepareForEdgeTts(text)
 
         // 1. Keshda tayyor bo'lsa darhol ijro etish
-        val cached = edgeTts.getCachedFile(cleanUzbek, voiceName)
+        val cached = edgeTts.getCachedResult(cleanUzbek, voiceName)
         if (cached != null) {
-            playMp3(cached, mySeq)
+            playMp3(cached.file, mySeq, isIroda, cached.needsPitchAdjust)
             return
         }
 
-        // 2. Internet yoniq bo'lsa sof o'zbekcha Edge-TTS (Sardor / Madina)
+        // 2. Internet yoniq bo'lsa 3 qatlamli sof o'zbekcha ovoz (Bing Neural -> Edge -> Google O'zbek)
         if (isNetworkAvailable()) {
             edgeTts.synthesize(
                 text = cleanUzbek,
                 voiceName = voiceName,
-                onSuccess = { mp3File ->
+                onSuccess = { res ->
                     if (speakSeq.get() == mySeq) {
-                        JarvisLogBus.post("[TTS] Onlayn sof ovoz: $shortName")
-                        playMp3(mp3File, mySeq)
+                        JarvisLogBus.post("[TTS] Sof ovoz: ${res.engineLabel}")
+                        playMp3(res.file, mySeq, isIroda, res.needsPitchAdjust)
                     }
                 },
                 onError = { err ->
@@ -79,7 +83,7 @@ class VoiceEngine(private val context: Context) {
         }
     }
 
-    private fun playMp3(file: File, seq: Long) {
+    private fun playMp3(file: File, seq: Long, isIroda: Boolean, adjustPitch: Boolean) {
         mainHandler.post {
             if (speakSeq.get() != seq) return@post
             try {
@@ -98,6 +102,16 @@ class VoiceEngine(private val context: Context) {
                         true
                     }
                     prepare()
+                    if (adjustPitch && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        try {
+                            val params = PlaybackParams().apply {
+                                pitch = if (isIroda) 1.06f else 0.84f
+                                speed = 1.04f
+                            }
+                            playbackParams = params
+                        } catch (_: Exception) {
+                        }
+                    }
                     start()
                 }
                 mediaPlayer = mp
