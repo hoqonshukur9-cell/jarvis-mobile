@@ -16,11 +16,27 @@ class OfflineFastBrain(private val context: Context) {
     private val sys = SystemController(context)
     private val apps = AppController(context)
 
+    fun processBest(candidates: List<String>): Pair<String, BrainResult> {
+        if (candidates.isEmpty()) {
+            return Pair("", process(""))
+        }
+        val firstRes = process(candidates.first())
+        if (firstRes.handled) return Pair(candidates.first(), firstRes)
+
+        for (alt in candidates.drop(1)) {
+            val altRes = process(alt)
+            if (altRes.handled) return Pair(alt, altRes)
+        }
+        return Pair(candidates.first(), firstRes)
+    }
+
     fun process(rawInput: String): BrainResult {
         val t0 = System.currentTimeMillis()
         val text = rawInput.lowercase()
-            .replace("ʻ", "'")
+            .replace("\u02BB", "'")
+            .replace("\u02BC", "'")
             .replace("’", "'")
+            .replace("‘", "'")
             .replace("`", "'")
             .trim()
 
@@ -28,6 +44,7 @@ class OfflineFastBrain(private val context: Context) {
             return BrainResult(handled, tag, reply, System.currentTimeMillis() - t0)
         }
 
+        // 1. Shaxsiyat va salomlashuv
         if (text.contains("kim yaratgan") || text.contains("muallif") || text.contains("seni kim")) {
             val name = prefs.getAssistantName()
             return done("IDENTITY", "Men $name, Hoqon Shukur tomonidan yaratilganman, shepim.")
@@ -40,23 +57,35 @@ class OfflineFastBrain(private val context: Context) {
             return done("GREETING", "Va alaykum assalom shepim! Xizmatingizga tayyorman.")
         }
 
-        if (text.contains("iroda") && (text.contains("o't") || text.contains("yoq") || text.contains("rejim"))) {
+        // 2. Rejim almashinuvi (Iroda / J.A.R.V.I.S.)
+        val irodaTriggers = listOf("o't", "ot", "yoq", "rejim", "ayol", "bo'l", "bol", "ga")
+        if ((text.contains("iroda") && irodaTriggers.any { text.contains(it) }) ||
+            (text.contains("ayol") && (text.contains("ovoz") || text.contains("rejim")))
+        ) {
             prefs.isIrodaMode = true
             return done("MODE_IRODA", "Xo'p bo'ladi shepim, men endi Iroda rejimida ishlayman.")
         }
-        if (text.contains("jarvis") && (text.contains("o't") || text.contains("qayt") || text.contains("erkak"))) {
+
+        val jarvisTriggers = listOf("o't", "ot", "qayt", "erkak", "rejim", "yoq", "bo'l", "bol", "ga")
+        if ((text.contains("jarvis") && jarvisTriggers.any { text.contains(it) }) ||
+            (text.contains("erkak") && (text.contains("ovoz") || text.contains("rejim")))
+        ) {
             prefs.isIrodaMode = false
-            return done("MODE_JARVIS", "Xo'p bo'ladi shepim, J.A.R.V.I.S. rejimi faollashdi.")
+            return done("MODE_JARVIS", "Xo'p bo'ladi shepim, Jarvis rejimi faollashdi.")
         }
 
-        if (text.contains("fonar") || text.contains("chiroq")) {
-            return if (text.contains("o'chir") || text.contains("ochir") || text.contains("to'xtat")) {
+        // 3. Fonar / Chiroq (ilova yopishdan OLDIN tekshiriladi!)
+        val torchWords = listOf("fonar", "fanar", "chiroq", "chirog", "svet", "flesh", "flash")
+        if (torchWords.any { text.contains(it) }) {
+            val offWords = listOf("o'chir", "ochir", "yop", "to'xtat", "toxtat", "o'ch")
+            return if (offWords.any { text.contains(it) }) {
                 done("TORCH_OFF", sys.setFlashlight(false))
             } else {
                 done("TORCH_ON", sys.setFlashlight(true))
             }
         }
 
+        // 4. Batareya va Soat
         if (text.contains("zaryad") || text.contains("batareya") || text.contains("quvvat")) {
             return done("BATTERY", sys.getBatteryStatus())
         }
@@ -64,6 +93,7 @@ class OfflineFastBrain(private val context: Context) {
             return done("TIME", sys.getCurrentTime())
         }
 
+        // 5. Budilnik
         if (text.contains("budilnik")) {
             val match = Regex("""(\d{1,2})(?:[:.\s](\d{2}))?""").find(text)
             if (match != null) {
@@ -74,9 +104,10 @@ class OfflineFastBrain(private val context: Context) {
             return done("ALARM", "Shepim, budilnikni soat nechaga qo'yishni ayting. Masalan, soat 7 ga budilnik qo'y.")
         }
 
+        // 6. Ovoz
         if (text.contains("ovoz")) {
             return when {
-                text.contains("ko'tar") || text.contains("baland") || text.contains("oshir") ->
+                text.contains("ko'tar") || text.contains("kotar") || text.contains("baland") || text.contains("oshir") ->
                     done("VOL_UP", sys.adjustVolume("up"))
                 text.contains("pasayt") || text.contains("kamayt") ->
                     done("VOL_DOWN", sys.adjustVolume("down"))
@@ -85,10 +116,16 @@ class OfflineFastBrain(private val context: Context) {
                 else -> done("VOL", "Shepim, ovozni ko'taraymi yoki pasaytiraymi?")
             }
         }
-        if (text.contains("wi-fi") || text.contains("wifi") || text.contains("vayfay")) {
+
+        // 7. Internet va Wi-Fi
+        if (text.contains("internet")) {
+            return done("INTERNET", sys.openInternetPanel())
+        }
+        if (text.contains("wi-fi") || text.contains("wifi") || text.contains("vayfay") || text.contains("vay fay")) {
             return done("WIFI", sys.openWifiPanel())
         }
 
+        // 8. Navigatsiya va Ilovalarni yopish
         if (text.contains("hamma") && text.contains("yop")) {
             val acc = JarvisAccessibilityService.instance
                 ?: return done("NEED_ACCESSIBILITY", "Shepim, ilovalarni yopish uchun Ruxsatlar bo'limidan Maxsus imkoniyatlarni yoqing.")
@@ -127,6 +164,7 @@ class OfflineFastBrain(private val context: Context) {
             }
         }
 
+        // 9. Ilovalarni ochish
         if (text.contains("och") || text.contains("kir")) {
             val (ok, msg) = apps.openApp(text)
             return done(if (ok) "OPEN_APP" else "APP_NOT_FOUND", msg, true)

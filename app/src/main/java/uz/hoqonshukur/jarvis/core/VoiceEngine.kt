@@ -2,49 +2,185 @@ package uz.hoqonshukur.jarvis.core
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import java.io.File
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 class VoiceEngine(private val context: Context) {
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var mediaPlayer: MediaPlayer? = null
     private var recognizer: SpeechRecognizer? = null
+
     private val prefs = JarvisPrefs(context)
+    private val edgeTts = EdgeTtsClient(context.applicationContext)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val speakSeq = AtomicLong(0L)
 
     init {
         tts = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                val uzLocale = Locale("uz", "UZ")
-                val resUz = tts?.setLanguage(uzLocale)
-                if (resUz == TextToSpeech.LANG_MISSING_DATA || resUz == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    tts?.setLanguage(Locale("ru", "RU"))
-                }
+                tts?.setLanguage(Locale("ru", "RU"))
                 ttsReady = true
             }
         }
     }
 
     fun speak(text: String) {
-        if (!ttsReady || text.isBlank()) return
-        val pitch = if (prefs.isIrodaMode) 1.24f else 0.84f
-        val rate = if (prefs.isIrodaMode) 1.05f else 1.02f
-        tts?.setPitch(pitch)
-        tts?.setSpeechRate(rate)
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_${System.currentTimeMillis()}")
+        if (text.isBlank()) return
+        val mySeq = speakSeq.incrementAndGet()
+        stopAudioOnly()
+
+        val isIroda = prefs.isIrodaMode
+        val voiceName = if (isIroda) EdgeTtsClient.VOICE_IRODA else EdgeTtsClient.VOICE_JARVIS
+        val cleanUzbek = UzbekTextNormalizer.prepareForEdgeTts(text)
+
+        // 1. Keshda tayyor bo'lsa darhol ijro etish (internetsiz ham!)
+        val cached = edgeTts.getCachedFile(cleanUzbek, voiceName)
+        if (cached != null) {
+            playMp3(cached, mySeq)
+            return
+        }
+
+        // 2. Internet yoniq bo'lsa sof o'zbekcha Edge-TTS (Sardor / Madina)
+        if (isNetworkAvailable()) {
+            edgeTts.synthesize(
+                text = cleanUzbek,
+                voiceName = voiceName,
+                onSuccess = { mp3File ->
+                    if (speakSeq.get() == mySeq) {
+                        playMp3(mp3File, mySeq)
+                    }
+                },
+                onError = { err ->
+                    if (speakSeq.get() == mySeq) {
+                        JarvisLogBus.post("[TTS] Onlayn xato ($err) -> oflayn zaxira")
+                        speakOffline(text, isIroda)
+                    }
+                }
+            )
+        } else {
+            // 3. Internet yo'q paytda oflayn o'zbekcha-kirill zaxira
+            speakOffline(text, isIroda)
+        }
+    }
+
+    private fun playMp3(file: File, seq: Long) {
+        mainHandler.post {
+            if (speakSeq.get() != seq) return@post
+            try {
+                releasePlayer()
+                val mp = MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    setDataSource(file.absolutePath)
+                    setOnCompletionListener { releasePlayer() }
+                    setOnErrorListener { _, _, _ ->
+                        releasePlayer()
+                        true
+                    }
+                    prepare()
+                    start()
+                }
+                mediaPlayer = mp
+            } catch (e: Exception) {
+                JarvisLogBus.post("[TTS] MP3 xatosi: ${e.message}")
+            }
+        }
+    }
+
+    private fun speakOffline(rawText: String, isIroda: Boolean) {
+        mainHandler.post {
+            if (!ttsReady) return@post
+            val offlineText = UzbekTextNormalizer.prepareForOfflineRussianTts(rawText)
+            selectOfflineVoice(isIroda)
+            val pitch = if (isIroda) 1.24f else 0.76f
+            val rate = if (isIroda) 1.05f else 0.98f
+            tts?.setPitch(pitch)
+            tts?.setSpeechRate(rate)
+            tts?.speak(offlineText, TextToSpeech.QUEUE_FLUSH, null, "jarvis_${System.currentTimeMillis()}")
+        }
+    }
+
+    private fun selectOfflineVoice(isIroda: Boolean) {
+        try {
+            val voices = tts?.voices
+                ?.filter { it.locale.language == "ru" && !it.isNetworkConnectionRequired }
+                ?.sortedBy { it.name }
+                ?: return
+            if (voices.isEmpty()) return
+
+            val preferred = if (isIroda) {
+                voices.firstOrNull { v ->
+                    val n = v.name.lowercase()
+                    n.contains("female") || n.contains("ruf") || n.contains("ruc")
+                } ?: voices.first()
+            } else {
+                voices.firstOrNull { v ->
+                    val n = v.name.lowercase()
+                    n.contains("male") || n.contains("rud") || n.contains("rur")
+                } ?: voices.last()
+            }
+            tts?.voice = preferred
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun isNetworkAvailable(): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val net = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(net) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun releasePlayer() {
+        try {
+            mediaPlayer?.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            mediaPlayer?.release()
+        } catch (_: Exception) {
+        }
+        mediaPlayer = null
+    }
+
+    private fun stopAudioOnly() {
+        edgeTts.cancelActive()
+        mainHandler.post {
+            releasePlayer()
+            tts?.stop()
+        }
     }
 
     fun stopSpeaking() {
-        tts?.stop()
+        speakSeq.incrementAndGet()
+        stopAudioOnly()
     }
 
     fun startListening(
         onStart: () -> Unit,
-        onResult: (String) -> Unit,
+        onResult: (List<String>) -> Unit,
         onError: (String) -> Unit
     ) {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
@@ -77,9 +213,11 @@ class VoiceEngine(private val context: Context) {
 
             override fun onResults(results: Bundle?) {
                 val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val text = list?.firstOrNull()?.trim().orEmpty()
-                if (text.isNotEmpty()) {
-                    onResult(text)
+                    ?.map { it.trim() }
+                    ?.filter { it.isNotEmpty() }
+                    .orEmpty()
+                if (list.isNotEmpty()) {
+                    onResult(list)
                 } else {
                     onError("Matn aniqlanmadi.")
                 }
@@ -93,12 +231,16 @@ class VoiceEngine(private val context: Context) {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "uz-UZ")
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "uz-UZ")
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 4)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 800L)
         }
         recognizer?.startListening(intent)
     }
 
     fun destroy() {
+        stopSpeaking()
         recognizer?.destroy()
         recognizer = null
         tts?.stop()

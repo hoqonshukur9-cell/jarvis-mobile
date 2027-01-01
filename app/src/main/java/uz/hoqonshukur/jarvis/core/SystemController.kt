@@ -112,4 +112,19 @@ class SystemController(private val context: Context) {
             "Wi-Fi oynasini ochib bo'lmadi, shepim."
         }
     }
+
+    fun openInternetPanel(): String {
+        return try {
+            val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Settings.Panel.ACTION_INTERNET_CONNECTIVITY
+            } else {
+                Settings.ACTION_WIRELESS_SETTINGS
+            }
+            val intent = Intent(action).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            context.startActivity(intent)
+            "Internet va Wi-Fi boshqaruv oynasi ochildi, shepim."
+        } catch (e: Exception) {
+            openWifiPanel()
+        }
+    }
 }

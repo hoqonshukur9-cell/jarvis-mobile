@@ -11,6 +11,7 @@ import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
@@ -60,7 +61,7 @@ class JarvisHudService : Service() {
 
         val notification: Notification = NotificationCompat.Builder(this, channelId)
             .setContentTitle("J.A.R.V.I.S. faol (Muallif: Hoqon Shukur)")
-            .setContentText("Reaktorni bosing va ovozli buyruq bering, shepim.")
+            .setContentText("Reaktorni qisqa bosing va ovozli buyruq bering, shepim.")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(openIntent)
             .setOngoing(true)
@@ -74,7 +75,10 @@ class JarvisHudService : Service() {
     }
 
     private fun showFloatingReactor() {
-        val sizePx = (74 * resources.displayMetrics.density).toInt()
+        val density = resources.displayMetrics.density
+        val sizePx = (74 * density).toInt()
+        val tapSlop = 14f * density
+
         reactorView = ArcReactorView(this).apply {
             isIrodaMode = prefs.isIrodaMode
         }
@@ -97,7 +101,7 @@ class JarvisHudService : Service() {
         var touchY = 0f
         var downTime = 0L
 
-        reactorView.setOnTouchListener { _, event ->
+        reactorView.setOnTouchListener { view, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     startX = params.x
@@ -116,7 +120,8 @@ class JarvisHudService : Service() {
                 MotionEvent.ACTION_UP -> {
                     val dx = abs(event.rawX - touchX)
                     val dy = abs(event.rawY - touchY)
-                    if (dx < 15 && dy < 15 && System.currentTimeMillis() - downTime < 350) {
+                    if (dx < tapSlop && dy < tapSlop && System.currentTimeMillis() - downTime < 450) {
+                        view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                         listenFromHud()
                     }
                     true
@@ -136,9 +141,9 @@ class JarvisHudService : Service() {
                 reactorView.isActive = true
                 JarvisLogBus.post("[HUD] Eshityapman, shepim...")
             },
-            onResult = { spoken ->
+            onResult = { candidates ->
                 reactorView.isActive = false
-                val res = brain.process(spoken)
+                val (spoken, res) = brain.processBest(candidates)
                 reactorView.isIrodaMode = prefs.isIrodaMode
                 JarvisLogBus.post("[OVOZ] \"$spoken\" -> [${res.actionTag}] (${res.elapsedMs}ms)")
                 voiceEngine.speak(res.reply)

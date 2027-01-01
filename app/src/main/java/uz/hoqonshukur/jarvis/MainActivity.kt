@@ -55,12 +55,14 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread { appendLog(entry) }
         }
 
-        appendLog("[TIZIM] J.A.R.V.I.S. Mobile v1.0 PRO tayyor.")
-        appendLog("[MUALLIF] Hoqon Shukur | Oflayn miya faol.")
+        appendLog("[TIZIM] J.A.R.V.I.S. Mobile v1.2 PRO tayyor.")
+        appendLog("[OVOZ] Onlayn: Sardor / Madina | Oflayn: o'zbekcha zaxira.")
     }
 
     override fun onResume() {
         super.onResume()
+        reactorView.isIrodaMode = prefs.isIrodaMode
+        updateModeButton()
         refreshStatusBadges()
     }
 
@@ -89,7 +91,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
         }
         val subtitle = TextView(this).apply {
-            text = "Muallif: Hoqon Shukur  •  1-kun (Oflayn Yadro)"
+            text = "Muallif: Hoqon Shukur  •  v1.2 (Sof Oʻzbekcha Ovoz)"
             textSize = 12f
             setTextColor(Color.parseColor("#7AA2C7"))
             gravity = Gravity.CENTER
@@ -149,7 +151,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(10), 0, dp(8))
         }
         val inputBox = EditText(this).apply {
-            hint = "Yozib sinash: telegramni och..."
+            hint = "Yozib sinash: fanardi yop..."
             setHintTextColor(Color.parseColor("#4B6B88"))
             setTextColor(Color.WHITE)
             textSize = 13.5f
@@ -165,7 +167,7 @@ class MainActivity : AppCompatActivity() {
                 val cmd = inputBox.text.toString().trim()
                 if (cmd.isNotEmpty()) {
                     inputBox.setText("")
-                    executeCommand(cmd)
+                    executeCandidates(listOf(cmd))
                 }
             }
         }
@@ -186,7 +188,7 @@ class MainActivity : AppCompatActivity() {
                 prefs.isIrodaMode = !prefs.isIrodaMode
                 reactorView.isIrodaMode = prefs.isIrodaMode
                 updateModeButton()
-                val msg = if (prefs.isIrodaMode) "Iroda rejimi yoqildi, shepim." else "J.A.R.V.I.S. rejimi yoqildi, shepim."
+                val msg = if (prefs.isIrodaMode) "Iroda rejimi yoqildi, shepim." else "Jarvis rejimi yoqildi, shepim."
                 appendLog("[REJIM] ${prefs.getAssistantName()}")
                 voiceEngine.speak(msg)
             }
@@ -255,9 +257,9 @@ class MainActivity : AppCompatActivity() {
                 reactorView.isActive = true
                 statusText.text = "Eshityapman, shepim..."
             },
-            onResult = { spoken ->
+            onResult = { candidates ->
                 reactorView.isActive = false
-                executeCommand(spoken)
+                executeCandidates(candidates)
             },
             onError = { err ->
                 reactorView.isActive = false
@@ -267,12 +269,12 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun executeCommand(cmd: String) {
-        val res = brain.process(cmd)
+    private fun executeCandidates(candidates: List<String>) {
+        val (spoken, res) = brain.processBest(candidates)
         reactorView.isIrodaMode = prefs.isIrodaMode
         updateModeButton()
         statusText.text = res.reply
-        appendLog("[OVOZ] \"$cmd\" -> [${res.actionTag}] (${res.elapsedMs}ms)")
+        appendLog("[OVOZ] \"$spoken\" -> [${res.actionTag}] (${res.elapsedMs}ms)")
         voiceEngine.speak(res.reply)
     }
 
@@ -314,19 +316,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun showCommandsHelp() {
         val help = """
-            • Telegramni och / Telegramni yop
+            • Telegramni och / Telegramdi yop
             • SMS ga kir / Kalkulyatorni och
             • Hamma ilovalarni yop / Bosh ekranga chiq
-            • Fonarni yoq / Fonarni o'chir
+            • Fonarni yoq / Fanardi yop / Chiroqni o'chir
+            • Internetni yoq / Wi-Fi
             • Zaryadim qancha qoldi?
             • Soat nechchi bo'ldi?
-            • Soat 7 ga budilnik qo'y
+            • Soat 7:30 ga budilnik qo'y
             • Ovozni ko'tar / Ovozni pasaytir
             • Iroda rejimiga o't / Jarvis rejimiga o't
             • Seni kim yaratgan?
         """.trimIndent()
         AlertDialog.Builder(this)
-            .setTitle("1-kun Oflayn Buyruqlar")
+            .setTitle("v1.2 Buyruqlar")
             .setMessage(help)
             .setPositiveButton("Tushunarli", null)
             .show()

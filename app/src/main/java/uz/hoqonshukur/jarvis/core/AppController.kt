@@ -24,13 +24,18 @@ class AppController(private val context: Context) {
             .replace("jarvis", "")
             .replace("iroda", "")
             .replace("ilovasini", "")
+            .replace("ilovasidi", "")
             .replace("ilovani", "")
+            .replace("ilovadi", "")
             .replace("ilovamni", "")
             .replace("dasturini", "")
             .replace("dasturni", "")
             .replace("ochib ber", "")
             .replace("yopib ber", "")
             .replace("kirib ber", "")
+            .replace("ochib", "")
+            .replace("yopib", "")
+            .replace("kirib", "")
             .replace("och", "")
             .replace("yop", "")
             .replace("kir", "")
@@ -38,7 +43,11 @@ class AppController(private val context: Context) {
             .replace("meni", "")
             .trim()
 
-        val suffixes = listOf("larimga", "larimni", "larga", "larni", "imga", "imni", "siga", "sini", "ga", "ka", "qa", "ni", "da")
+        val suffixes = listOf(
+            "larimga", "larimni", "larimdi", "larga", "larni", "lardi",
+            "imga", "imni", "imdi", "siga", "sini", "sidi",
+            "dan", "ga", "ka", "qa", "ni", "da", "di", "ti"
+        )
         for (s in suffixes) {
             if (q.length > s.length + 2 && q.endsWith(s)) {
                 q = q.removeSuffix(s).trim()
