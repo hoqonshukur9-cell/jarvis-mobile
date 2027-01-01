@@ -290,7 +290,10 @@ class EdgeTtsClient(context: Context) {
                 .post(body)
                 .build()
 
+            var shouldRetry = false
+            var lastCode = 0
             httpClient.newCall(req).execute().use { resp ->
+                lastCode = resp.code
                 if (resp.isSuccessful) {
                     val bytes = resp.body?.bytes()
                     if (isValidAudio(bytes, resp.header("Content-Type"))) {
@@ -299,10 +302,11 @@ class EdgeTtsClient(context: Context) {
                 }
                 if (attempt == 0 && (resp.code == 401 || resp.code == 403 || resp.code == 429)) {
                     bingAuth = null
-                    continue
+                    shouldRetry = true
                 }
-                throw IllegalStateException("POST HTTP ${resp.code}")
             }
+            if (shouldRetry) continue
+            throw IllegalStateException("POST HTTP $lastCode")
         }
         return null
     }
