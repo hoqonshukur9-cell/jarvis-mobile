@@ -64,8 +64,10 @@ class AppController(private val context: Context) {
             }
         }
 
-        // Mashhur ilovalar lug'ati (xato harflarga chidamli)
+        // Mashhur ilovalar lug'ati (noto'g'ri eshitilgan so'zlarga chidamli)
         val aliases = mapOf(
+            listOf("gemini", "gaminiy", "gamini", "jemini", "jeminiy", "gemeni", "google gaming", "гугл гемини", "гемини") to listOf("com.google.android.apps.bard", "gemini", "bard"),
+            listOf("hemis", "xemis", "gemis", "хемис") to listOf("hemis"),
             listOf("telegram", "teligram", "telegrom", "телеграм", "tg") to listOf("telegram", "nekogram", "plus"),
             listOf("kalkulyator", "kalkulator", "kalkulatr", "калькулятор", "hisoblagich") to listOf("calc"),
             listOf("kontakt", "kantakt", "контакт", "raqam") to listOf("contacts"),
@@ -79,7 +81,10 @@ class AppController(private val context: Context) {
             listOf("instagram", "instagrom", "инстаграм", "insta") to listOf("instagram"),
             listOf("whatsapp", "vatsap", "vatsapp", "ватсап") to listOf("whatsapp"),
             listOf("play market", "playmarket", "market", "маркет") to listOf("com.android.vending"),
-            listOf("xarita", "karta", "maps", "карта") to listOf("maps")
+            listOf("xarita", "karta", "maps", "карта") to listOf("maps"),
+            listOf("click", "klik", "клик") to listOf("click"),
+            listOf("payme", "peymi", "paymi", "пейми") to listOf("payme"),
+            listOf("uzum", "uzumbank", "узум") to listOf("uzum")
         )
 
         for ((keys, pkgHints) in aliases) {
@@ -89,7 +94,9 @@ class AppController(private val context: Context) {
             }
             if (matched) {
                 for (hint in pkgHints) {
-                    apps.firstOrNull { it.packageName.lowercase().contains(hint) }?.let { return it }
+                    apps.firstOrNull {
+                        it.packageName.lowercase().contains(hint) || it.label.lowercase().contains(hint)
+                    }?.let { return it }
                 }
             }
         }

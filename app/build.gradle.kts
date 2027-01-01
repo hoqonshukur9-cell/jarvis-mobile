@@ -11,8 +11,8 @@ android {
         applicationId = "uz.hoqonshukur.jarvis"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.4-PRO-TripleVoice"
+        versionCode = 5
+        versionName = "1.5-PRO-CloudVoice"
     }
 
     signingConfigs {

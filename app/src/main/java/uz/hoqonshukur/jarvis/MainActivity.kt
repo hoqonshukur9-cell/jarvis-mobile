@@ -55,8 +55,13 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread { appendLog(entry) }
         }
 
-        appendLog("[TIZIM] J.A.R.V.I.S. Mobile v1.4 PRO tayyor.")
-        appendLog("[OVOZ] 3-qatlamli sof o'zbekcha ovoz (Bing + Edge + Google) faol.")
+        appendLog("[TIZIM] J.A.R.V.I.S. Mobile v1.5 PRO tayyor.")
+        val url = prefs.ttsServerUrl
+        if (url.isBlank()) {
+            appendLog("[OVOZ] Render URL kiritilmagan -> Ruxsatlar -> 5. Ovoz serveri")
+        } else {
+            appendLog("[OVOZ] Render Neural TTS ulangan: $url")
+        }
     }
 
     override fun onResume() {
@@ -92,7 +97,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
         }
         val subtitle = TextView(this).apply {
-            text = "Muallif: Hoqon Shukur  •  v1.4 PRO (3x Sof Oʻzbekcha)"
+            text = "Muallif: Hoqon Shukur  •  v1.5 PRO (Render Sof Oʻzbekcha)"
             textSize = 12f
             setTextColor(Color.parseColor("#7AA2C7"))
             gravity = Gravity.CENTER
@@ -152,7 +157,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(10), 0, dp(8))
         }
         val inputBox = EditText(this).apply {
-            hint = "Sinash: fanardi och / soat nechchi bo'ldi..."
+            hint = "Sinash: gemini och / soat nechchi bo'ldi..."
             setHintTextColor(Color.parseColor("#4B6B88"))
             setTextColor(Color.WHITE)
             textSize = 13.5f
@@ -244,8 +249,9 @@ class MainActivity : AppCompatActivity() {
         val micOk = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val overlayOk = Settings.canDrawOverlays(this)
         val accOk = JarvisAccessibilityService.instance != null
-        permBadge.text = "Mikrofon:${if (micOk) "✓" else "✗"}  •  HUD:${if (overlayOk) "✓" else "✗"}  •  Yopish(Acc):${if (accOk) "✓" else "✗"}"
-        permBadge.setTextColor(if (micOk && overlayOk && accOk) Color.parseColor("#22C55E") else Color.parseColor("#FBBF24"))
+        val ttsOk = prefs.ttsServerUrl.isNotBlank()
+        permBadge.text = "Mik:${if (micOk) "✓" else "✗"} • HUD:${if (overlayOk) "✓" else "✗"} • Acc:${if (accOk) "✓" else "✗"} • Ovoz:${if (ttsOk) "✓" else "✗"}"
+        permBadge.setTextColor(if (micOk && overlayOk && accOk && ttsOk) Color.parseColor("#22C55E") else Color.parseColor("#FBBF24"))
         hudBtn.text = if (JarvisHudService.isRunning) "HUD O'chir" else "HUD Yoq"
     }
 
@@ -302,7 +308,8 @@ class MainActivity : AppCompatActivity() {
             "1. Mikrofon va Kamera ruxsati",
             "2. Suzuvchi HUD (Boshqa ilovalar ustida)",
             "3. Maxsus imkoniyatlar (Ilovalarni yopish uchun)",
-            "4. Sinov buyruqlari ro'yxati"
+            "4. Sinov buyruqlari ro'yxati",
+            "5. Ovoz serveri manzili (Render URL)"
         )
         AlertDialog.Builder(this)
             .setTitle("J.A.R.V.I.S. Sozlash")
@@ -312,14 +319,37 @@ class MainActivity : AppCompatActivity() {
                     1 -> startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                     2 -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     3 -> showCommandsHelp()
+                    4 -> showTtsServerDialog()
                 }
             }
             .show()
     }
 
+    private fun showTtsServerDialog() {
+        val input = EditText(this).apply {
+            hint = "https://jarvis-tts.onrender.com"
+            setText(prefs.ttsServerUrl)
+            isSingleLine = true
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Sof O'zbekcha Ovoz Serveri (Render)")
+            .setMessage("Render.com da ochilgan TTS server manzilini kiriting:")
+            .setView(input)
+            .setPositiveButton("Saqlash va Sinash") { _, _ ->
+                prefs.ttsServerUrl = input.text.toString()
+                refreshStatusBadges()
+                voiceEngine.prewarmServer()
+                appendLog("[OVOZ] Yangi server: ${prefs.ttsServerUrl}")
+                voiceEngine.speak("Assalomu alaykum shepim! Sof o'zbekcha ovoz tizimi muvaffaqiyatli ulandi.")
+            }
+            .setNegativeButton("Bekor qilish", null)
+            .show()
+    }
+
     private fun showCommandsHelp() {
         val help = """
-            • Ilova ochish: Telegramdi och / yoq / kir
+            • Ilova ochish: Telegramdi / Gemini / Hemis och
             • Ilova yopish: Telegramdi yop / o'chir / chiqib ket
             • Hamma ilovalarni yop / Bosh ekranga chiq
             • Fonar: Fanardi och / yoq / yop / o'chir
@@ -331,7 +361,7 @@ class MainActivity : AppCompatActivity() {
             • Seni kim yaratgan?
         """.trimIndent()
         AlertDialog.Builder(this)
-            .setTitle("v1.4 PRO Buyruqlar")
+            .setTitle("v1.5 PRO Buyruqlar")
             .setMessage(help)
             .setPositiveButton("Tushunarli", null)
             .show()

@@ -38,6 +38,10 @@ class VoiceEngine(private val context: Context) {
                 ttsReady = true
             }
         }
+        prewarmServer()
+    }
+
+    fun prewarmServer() {
         if (isNetworkAvailable()) {
             edgeTts.prewarm()
         }
@@ -52,14 +56,14 @@ class VoiceEngine(private val context: Context) {
         val voiceName = if (isIroda) EdgeTtsClient.VOICE_IRODA else EdgeTtsClient.VOICE_JARVIS
         val cleanUzbek = UzbekTextNormalizer.prepareForEdgeTts(text)
 
-        // 1. Keshda tayyor bo'lsa darhol ijro etish
+        // 1. Keshda tayyor bo'lsa darhol ijro etish (hatto oflaynda ham)
         val cached = edgeTts.getCachedResult(cleanUzbek, voiceName)
         if (cached != null) {
             playMp3(cached.file, mySeq, isIroda, cached.needsPitchAdjust)
             return
         }
 
-        // 2. Internet yoniq bo'lsa 3 qatlamli sof o'zbekcha ovoz (Bing Neural -> Edge -> Google O'zbek)
+        // 2. Internet yoniq bo'lsa Render.com sof o'zbekcha Neural TTS (Sardor / Madina)
         if (isNetworkAvailable()) {
             edgeTts.synthesize(
                 text = cleanUzbek,
@@ -72,7 +76,7 @@ class VoiceEngine(private val context: Context) {
                 },
                 onError = { err ->
                     if (speakSeq.get() == mySeq) {
-                        JarvisLogBus.post("[TTS] Onlayn xato ($err) -> oflayn zaxira")
+                        JarvisLogBus.post("[TTS] $err -> oflayn zaxira")
                         speakOffline(text, isIroda)
                     }
                 }

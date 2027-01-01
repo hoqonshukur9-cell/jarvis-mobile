@@ -9,6 +9,16 @@ class JarvisPrefs(context: Context) {
         get() = prefs.getBoolean("iroda_mode", false)
         set(value) = prefs.edit().putBoolean("iroda_mode", value).apply()
 
+    var ttsServerUrl: String
+        get() = prefs.getString("tts_server_url", "")?.trim()?.trimEnd('/') ?: ""
+        set(value) {
+            var clean = value.trim().trimEnd('/')
+            if (clean.isNotEmpty() && !clean.startsWith("http://") && !clean.startsWith("https://")) {
+                clean = "https://$clean"
+            }
+            prefs.edit().putString("tts_server_url", clean).apply()
+        }
+
     fun getAssistantName(): String = if (isIrodaMode) "Iroda" else "J.A.R.V.I.S."
 }
 
