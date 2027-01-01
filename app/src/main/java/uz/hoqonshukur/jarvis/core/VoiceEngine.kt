@@ -45,9 +45,10 @@ class VoiceEngine(private val context: Context) {
 
         val isIroda = prefs.isIrodaMode
         val voiceName = if (isIroda) EdgeTtsClient.VOICE_IRODA else EdgeTtsClient.VOICE_JARVIS
+        val shortName = if (isIroda) "Madina" else "Sardor"
         val cleanUzbek = UzbekTextNormalizer.prepareForEdgeTts(text)
 
-        // 1. Keshda tayyor bo'lsa darhol ijro etish (internetsiz ham!)
+        // 1. Keshda tayyor bo'lsa darhol ijro etish
         val cached = edgeTts.getCachedFile(cleanUzbek, voiceName)
         if (cached != null) {
             playMp3(cached, mySeq)
@@ -61,6 +62,7 @@ class VoiceEngine(private val context: Context) {
                 voiceName = voiceName,
                 onSuccess = { mp3File ->
                     if (speakSeq.get() == mySeq) {
+                        JarvisLogBus.post("[TTS] Onlayn sof ovoz: $shortName")
                         playMp3(mp3File, mySeq)
                     }
                 },
@@ -72,7 +74,7 @@ class VoiceEngine(private val context: Context) {
                 }
             )
         } else {
-            // 3. Internet yo'q paytda oflayn o'zbekcha-kirill zaxira
+            JarvisLogBus.post("[TTS] Internet yo'q -> oflayn zaxira")
             speakOffline(text, isIroda)
         }
     }
@@ -231,7 +233,7 @@ class VoiceEngine(private val context: Context) {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "uz-UZ")
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "uz-UZ")
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 4)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 800L)

@@ -55,8 +55,8 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread { appendLog(entry) }
         }
 
-        appendLog("[TIZIM] J.A.R.V.I.S. Mobile v1.2 PRO tayyor.")
-        appendLog("[OVOZ] Onlayn: Sardor / Madina | Oflayn: o'zbekcha zaxira.")
+        appendLog("[TIZIM] J.A.R.V.I.S. Mobile v1.3 PRO tayyor.")
+        appendLog("[OVOZ] Onlayn: Sardor / Madina | Aqlli xato-kechirish faol.")
     }
 
     override fun onResume() {
@@ -91,7 +91,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
         }
         val subtitle = TextView(this).apply {
-            text = "Muallif: Hoqon Shukur  •  v1.2 (Sof Oʻzbekcha Ovoz)"
+            text = "Muallif: Hoqon Shukur  •  v1.3 PRO (Sof Oʻzbekcha)"
             textSize = 12f
             setTextColor(Color.parseColor("#7AA2C7"))
             gravity = Gravity.CENTER
@@ -151,7 +151,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(10), 0, dp(8))
         }
         val inputBox = EditText(this).apply {
-            hint = "Yozib sinash: fanardi yop..."
+            hint = "Sinash: fanardi och / telegramdi chiqib ket..."
             setHintTextColor(Color.parseColor("#4B6B88"))
             setTextColor(Color.WHITE)
             textSize = 13.5f
@@ -316,20 +316,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun showCommandsHelp() {
         val help = """
-            • Telegramni och / Telegramdi yop
-            • SMS ga kir / Kalkulyatorni och
+            • Ilova ochish: Telegramdi och / yoq / kir
+            • Ilova yopish: Telegramdi yop / o'chir / chiqib ket
             • Hamma ilovalarni yop / Bosh ekranga chiq
-            • Fonarni yoq / Fanardi yop / Chiroqni o'chir
+            • Fonar: Fanardi och / yoq / yop / o'chir
             • Internetni yoq / Wi-Fi
-            • Zaryadim qancha qoldi?
-            • Soat nechchi bo'ldi?
+            • Zaryadim qancha qoldi? / Soat nechchi bo'ldi?
             • Soat 7:30 ga budilnik qo'y
-            • Ovozni ko'tar / Ovozni pasaytir
+            • Ovozni ko'tar / pasaytir / o'chir
             • Iroda rejimiga o't / Jarvis rejimiga o't
             • Seni kim yaratgan?
         """.trimIndent()
         AlertDialog.Builder(this)
-            .setTitle("v1.2 Buyruqlar")
+            .setTitle("v1.3 PRO Buyruqlar")
             .setMessage(help)
             .setPositiveButton("Tushunarli", null)
             .show()

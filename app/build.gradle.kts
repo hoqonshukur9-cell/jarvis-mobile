@@ -11,8 +11,8 @@ android {
         applicationId = "uz.hoqonshukur.jarvis"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.2-PRO-UzVoice"
+        versionCode = 3
+        versionName = "1.3-PRO-SmartVoice"
     }
 
     buildTypes {

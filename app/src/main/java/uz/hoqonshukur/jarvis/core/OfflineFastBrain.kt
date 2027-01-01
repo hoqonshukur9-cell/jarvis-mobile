@@ -32,53 +32,53 @@ class OfflineFastBrain(private val context: Context) {
 
     fun process(rawInput: String): BrainResult {
         val t0 = System.currentTimeMillis()
-        val text = rawInput.lowercase()
-            .replace("\u02BB", "'")
-            .replace("\u02BC", "'")
-            .replace("’", "'")
-            .replace("‘", "'")
-            .replace("`", "'")
-            .trim()
+        val text = FuzzyMatcher.normalizeInput(rawInput)
 
         fun done(tag: String, reply: String, handled: Boolean = true): BrainResult {
             return BrainResult(handled, tag, reply, System.currentTimeMillis() - t0)
         }
 
+        if (text.isBlank()) {
+            return done("EMPTY", "Eshitmadim shepim, qayta ayting.", false)
+        }
+
         // 1. Shaxsiyat va salomlashuv
-        if (text.contains("kim yaratgan") || text.contains("muallif") || text.contains("seni kim")) {
+        if (text.contains("kim yaratgan") || text.contains("muallif") || text.contains("seni kim") || text.contains("kim yasagan")) {
             val name = prefs.getAssistantName()
             return done("IDENTITY", "Men $name, Hoqon Shukur tomonidan yaratilganman, shepim.")
         }
-        if (text.contains("isming nima") || text.contains("sen kimsan")) {
+        if (text.contains("isming nima") || text.contains("sen kimsan") || text.contains("ismin nima")) {
             val name = prefs.getAssistantName()
             return done("IDENTITY", "Mening ismim $name. Sizning shaxsiy sun'iy intellekt yordamchingizman, shepim.")
         }
-        if (text == "salom" || text.startsWith("salom ") || text.contains("assalomu alaykum")) {
+        if (text == "salom" || text.startsWith("salom ") || text.contains("assalomu") || text.contains("asalomu")) {
             return done("GREETING", "Va alaykum assalom shepim! Xizmatingizga tayyorman.")
         }
 
-        // 2. Rejim almashinuvi (Iroda / J.A.R.V.I.S.)
-        val irodaTriggers = listOf("o't", "ot", "yoq", "rejim", "ayol", "bo'l", "bol", "ga")
-        if ((text.contains("iroda") && irodaTriggers.any { text.contains(it) }) ||
+        // 2. Rejim almashinuvi (Iroda / J.A.R.V.I.S.) - xato harflarga chidamli
+        val modeSwitchWords = listOf("o't", "ot", "yoq", "rejim", "ayol", "erkak", "bo'l", "bol", "qayt", "ovoz")
+        if ((FuzzyMatcher.matchesAnyWord(text, listOf("iroda", "eroda")) &&
+                modeSwitchWords.any { text.contains(it) }) ||
             (text.contains("ayol") && (text.contains("ovoz") || text.contains("rejim")))
         ) {
             prefs.isIrodaMode = true
             return done("MODE_IRODA", "Xo'p bo'ladi shepim, men endi Iroda rejimida ishlayman.")
         }
 
-        val jarvisTriggers = listOf("o't", "ot", "qayt", "erkak", "rejim", "yoq", "bo'l", "bol", "ga")
-        if ((text.contains("jarvis") && jarvisTriggers.any { text.contains(it) }) ||
+        if ((FuzzyMatcher.matchesAnyWord(text, listOf("jarvis", "jarves", "jarviz")) &&
+                modeSwitchWords.any { text.contains(it) }) ||
             (text.contains("erkak") && (text.contains("ovoz") || text.contains("rejim")))
         ) {
             prefs.isIrodaMode = false
             return done("MODE_JARVIS", "Xo'p bo'ladi shepim, Jarvis rejimi faollashdi.")
         }
 
-        // 3. Fonar / Chiroq (ilova yopishdan OLDIN tekshiriladi!)
-        val torchWords = listOf("fonar", "fanar", "chiroq", "chirog", "svet", "flesh", "flash")
-        if (torchWords.any { text.contains(it) }) {
-            val offWords = listOf("o'chir", "ochir", "yop", "to'xtat", "toxtat", "o'ch")
-            return if (offWords.any { text.contains(it) }) {
+        // 3. Fonar / Chiroq (ilovalardan OLDIN, xato harflar va och/yoq/yop/o'chir/chiqib ket bilan!)
+        val torchTargets = listOf("fonar", "fanar", "panar", "chiroq", "chirog", "svet", "flesh", "flash", "fonarik", "fanarik")
+        if (FuzzyMatcher.matchesAnyWord(text, torchTargets)) {
+            val torchOff = listOf("o'chir", "ochir", "yop", "to'xtat", "toxtat", "chiqib ket")
+            val isOff = torchOff.any { text.contains(it) } || Regex("""\bo'ch\b""").containsMatchIn(text)
+            return if (isOff) {
                 done("TORCH_OFF", sys.setFlashlight(false))
             } else {
                 done("TORCH_ON", sys.setFlashlight(true))
@@ -86,15 +86,17 @@ class OfflineFastBrain(private val context: Context) {
         }
 
         // 4. Batareya va Soat
-        if (text.contains("zaryad") || text.contains("batareya") || text.contains("quvvat")) {
+        if (FuzzyMatcher.matchesAnyWord(text, listOf("zaryad", "zaryat", "batareya", "batareka", "quvvat", "quvat"))) {
             return done("BATTERY", sys.getBatteryStatus())
         }
-        if ((text.contains("soat nechchi") || text.contains("soat necha") || text.contains("vaqt")) && !text.contains("budilnik")) {
+        val isTimeQuery = (text.contains("soat") && (text.contains("nech") || text.contains("bo'ldi") || text.contains("boldi") || text.contains("qancha"))) ||
+            FuzzyMatcher.matchesAnyWord(text, listOf("vaqt"))
+        if (isTimeQuery && !FuzzyMatcher.matchesAnyWord(text, listOf("budilnik"))) {
             return done("TIME", sys.getCurrentTime())
         }
 
         // 5. Budilnik
-        if (text.contains("budilnik")) {
+        if (FuzzyMatcher.matchesAnyWord(text, listOf("budilnik", "budilnek"))) {
             val match = Regex("""(\d{1,2})(?:[:.\s](\d{2}))?""").find(text)
             if (match != null) {
                 val h = match.groupValues[1].toIntOrNull()?.coerceIn(0, 23) ?: 7
@@ -104,50 +106,55 @@ class OfflineFastBrain(private val context: Context) {
             return done("ALARM", "Shepim, budilnikni soat nechaga qo'yishni ayting. Masalan, soat 7 ga budilnik qo'y.")
         }
 
-        // 6. Ovoz
-        if (text.contains("ovoz")) {
+        // 6. Ovoz boshqaruvi
+        if (FuzzyMatcher.matchesAnyWord(text, listOf("ovoz", "tovush", "zvuk"))) {
             return when {
-                text.contains("ko'tar") || text.contains("kotar") || text.contains("baland") || text.contains("oshir") ->
+                text.contains("ko'tar") || text.contains("kotar") || text.contains("baland") || text.contains("oshir") || text.contains("ko'pay") ->
                     done("VOL_UP", sys.adjustVolume("up"))
-                text.contains("pasayt") || text.contains("kamayt") ->
+                text.contains("pasayt") || text.contains("kamayt") || text.contains("past") ->
                     done("VOL_DOWN", sys.adjustVolume("down"))
-                text.contains("o'chir") || text.contains("ochir") ->
+                text.contains("o'chir") || text.contains("ochir") || text.contains("yop") || text.contains("jim") ->
                     done("VOL_MUTE", sys.adjustVolume("mute"))
                 else -> done("VOL", "Shepim, ovozni ko'taraymi yoki pasaytiraymi?")
             }
         }
 
         // 7. Internet va Wi-Fi
-        if (text.contains("internet")) {
+        if (FuzzyMatcher.matchesAnyWord(text, listOf("internet", "intirnet"))) {
             return done("INTERNET", sys.openInternetPanel())
         }
-        if (text.contains("wi-fi") || text.contains("wifi") || text.contains("vayfay") || text.contains("vay fay")) {
+        if (text.contains("wi-fi") || text.contains("vay fay") ||
+            FuzzyMatcher.matchesAnyWord(text, listOf("wifi", "vayfay"))
+        ) {
             return done("WIFI", sys.openWifiPanel())
         }
 
-        // 8. Navigatsiya va Ilovalarni yopish
-        if (text.contains("hamma") && text.contains("yop")) {
+        // 8. Navigatsiya va Barcha ilovalarni yopish
+        val closeAllVerbs = listOf("yop", "o'chir", "ochir", "tozala", "chiq")
+        if ((text.contains("hamma") || text.contains("barcha")) && closeAllVerbs.any { text.contains(it) }) {
             val acc = JarvisAccessibilityService.instance
                 ?: return done("NEED_ACCESSIBILITY", "Shepim, ilovalarni yopish uchun Ruxsatlar bo'limidan Maxsus imkoniyatlarni yoqing.")
             acc.closeAllApps()
             return done("CLOSE_ALL", "Xo'p bo'ladi shepim, barcha ochiq ilovalar yopilmoqda.")
         }
 
-        if (text.contains("bosh ekran") || text.contains("uyga chiq")) {
+        if (text.contains("bosh ekran") || text.contains("uyga chiq") || text.contains("asosiy ekran")) {
             val acc = JarvisAccessibilityService.instance
                 ?: return done("NEED_ACCESSIBILITY", "Shepim, buning uchun Maxsus imkoniyatlar ruxsatini yoqing.")
             acc.goHome()
             return done("HOME", "Bosh ekranga chiqildi, shepim.")
         }
 
-        if (text.contains("orqaga")) {
+        if (FuzzyMatcher.matchesAnyWord(text, listOf("orqaga", "ortga"))) {
             val acc = JarvisAccessibilityService.instance
                 ?: return done("NEED_ACCESSIBILITY", "Shepim, buning uchun Maxsus imkoniyatlar ruxsatini yoqing.")
             acc.goBack()
             return done("BACK", "Orqaga qaytildi, shepim.")
         }
 
-        if (text.contains("yop")) {
+        // 9. Ilovalarni YOPISH (yop, o'chir, ochir, chiqib ket, chiq, to'xtat)
+        val closeTriggers = listOf("yop", "o'chir", "ochir", "chiqib ket", "chiqib", "chiq", "to'xtat", "toxtat")
+        if (closeTriggers.any { text.contains(it) }) {
             val acc = JarvisAccessibilityService.instance
                 ?: return done("NEED_ACCESSIBILITY", "Shepim, ilovalarni yopish uchun Ruxsatlar bo'limidan Maxsus imkoniyatlarni yoqing.")
             val targetApp = apps.findApp(text)
@@ -164,10 +171,20 @@ class OfflineFastBrain(private val context: Context) {
             }
         }
 
-        // 9. Ilovalarni ochish
-        if (text.contains("och") || text.contains("kir")) {
+        // 10. Ilovalarni OCHISH (och, yoq, kir, ishga tushir, boshla, ko'rsat)
+        val explicitOpen = listOf("och", "kir", "ishga tushir", "tushir", "boshla", "ko'rsat", "korsat")
+        val softOpen = listOf("yoq", "yo'q")
+
+        if (explicitOpen.any { text.contains(it) }) {
             val (ok, msg) = apps.openApp(text)
             return done(if (ok) "OPEN_APP" else "APP_NOT_FOUND", msg, true)
+        }
+
+        if (softOpen.any { text.contains(it) }) {
+            if (apps.findApp(text) != null) {
+                val (ok, msg) = apps.openApp(text)
+                return done(if (ok) "OPEN_APP" else "APP_NOT_FOUND", msg, true)
+            }
         }
 
         return done(

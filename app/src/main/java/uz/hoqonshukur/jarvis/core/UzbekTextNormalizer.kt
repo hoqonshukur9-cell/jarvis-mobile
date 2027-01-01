@@ -56,7 +56,7 @@ object UzbekTextNormalizer {
 
     fun normalizeUzbekLetters(input: String): String {
         var s = input
-        // o', g' (barcha apostrof turlarini rasmiy oʻ va gʻ ga o'tkazish)
+        // Barcha o' va g' ko'rinishlarini rasmiy Unicode oʻ va gʻ ga o'tkazish
         s = Regex("""([oOgG])['’`ʻʼ‘´]""").replace(s) { m ->
             "${m.groupValues[1]}\u02BB"
         }
@@ -76,7 +76,7 @@ object UzbekTextNormalizer {
             .replace("SMS", "es-em-es", ignoreCase = true)
             .replace("HUD", "xud", ignoreCase = true)
 
-        // Soat formati: 12:47 -> oʻn ikki qirq yetti, 07:05 -> yetti nol besh, 07:00 -> yetti
+        // Soat formati: 13:18 -> oʻn uch oʻn sakkiz, 07:05 -> yetti nol besh, 07:00 -> yetti
         s = Regex("""\b(\d{1,2}):(\d{2})\b""").replace(s) { m ->
             val h = m.groupValues[1].toLongOrNull() ?: 0L
             val min = m.groupValues[2].toLongOrNull() ?: 0L
@@ -94,7 +94,7 @@ object UzbekTextNormalizer {
             "${numberToUzbek(n)} foiz"
         }
 
-        // Qolgan butun sonlar
+        // Qolgan barcha raqamlar
         s = Regex("""\b(\d{1,7})\b""").replace(s) { m ->
             val n = m.groupValues[1].toLongOrNull() ?: 0L
             numberToUzbek(n)
@@ -146,7 +146,7 @@ object UzbekTextNormalizer {
                         'x' -> sb.append('х')
                         'y' -> sb.append('й')
                         'z' -> sb.append('з')
-                        '\u02BC', '\u02BB', '\'' -> { /* o'tkazib yuborish */ }
+                        '\u02BC', '\u02BB', '\'' -> { }
                         else -> sb.append(c)
                     }
                     i++
