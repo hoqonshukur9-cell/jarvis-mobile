@@ -37,7 +37,10 @@ class AppController(private val context: Context) {
             q = q.replace(p, " ")
         }
 
-        val stopWords = setOf("och", "yop", "kir", "yoq", "yo'q", "chiq", "ket", "ber", "qil", "qoy", "qo'y", "bu", "shu")
+        val stopWords = setOf(
+            "och", "yop", "kir", "yoq", "yo'q", "chiq", "ket", "ber", "qil", "qoy", "qo'y", "bu", "shu",
+            "butunlay", "butunley", "to'liq", "toliq", "umuman", "majburiy", "oxirigacha", "batamom", "polnostyu", "tugat"
+        )
         val kept = q.split(Regex("""\s+"""))
             .map { it.trim() }
             .filter { it.isNotEmpty() && it !in stopWords }
@@ -74,7 +77,7 @@ class AppController(private val context: Context) {
             listOf("telefon", "qo'ng'iroq", "qongiroq", "звонок", "вызов") to listOf("dialer", "telecom", "incallui"),
             listOf("kamera", "kamira", "камера") to listOf("camera"),
             listOf("sozlama", "nastroyka", "настройк", "settings") to listOf("com.android.settings"),
-            listOf("youtube", "yutub", "yutube", "ютуб") to listOf("youtube"),
+            listOf("youtube", "yutub", "yutube", "yutubey", "yutubni", "youtubeni", "ютуб") to listOf("youtube"),
             listOf("chrome", "xrom", "brauzer", "хром") to listOf("chrome", "browser"),
             listOf("galereya", "galeriya", "галерея", "rasm") to listOf("gallery", "photos"),
             listOf("soat", "часы", "budilnik") to listOf("clock", "deskclock"),

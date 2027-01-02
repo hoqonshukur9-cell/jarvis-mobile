@@ -3,6 +3,11 @@ package uz.hoqonshukur.jarvis.service
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
+import android.content.Context
+import android.media.AudioManager
+import android.net.Uri
+import android.provider.Settings
+import android.view.KeyEvent
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
@@ -147,6 +152,151 @@ class JarvisAccessibilityService : AccessibilityService() {
         }, 450)
 
         return true
+    }
+
+    // ==================== ILOVANI BUTUNLAY O'CHIRISH (FORCE STOP + PiP KILL) ====================
+
+    fun forceStopApp(packageName: String, appLabel: String, onDone: (Boolean, String) -> Unit) {
+        // 1-qadam: Agar video/musiqa (masalan YouTube PiP) ketayotgan bo'lsa, darhol to'xtatish
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_STOP))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_STOP))
+        } catch (_: Exception) {
+        }
+
+        // 2-qadam: Tizim Sozlamalarida aynan shu ilovaning App Info oynasini ochish
+        try {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:$packageName")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            startActivity(intent)
+        } catch (e: Exception) {
+            onDone(false, "Shepim, $appLabel sozlamalarini ochib bo'lmadi: ${e.message}")
+            return
+        }
+
+        waitForAppInfoAndForceStop(appLabel, attempt = 0, onDone = onDone)
+    }
+
+    private fun waitForAppInfoAndForceStop(
+        appLabel: String,
+        attempt: Int,
+        onDone: (Boolean, String) -> Unit
+    ) {
+        mainHandler.postDelayed({
+            val root = rootInActiveWindow
+            val pkg = root?.packageName?.toString().orEmpty()
+            if (!pkg.contains("settings")) {
+                if (attempt < 10) {
+                    waitForAppInfoAndForceStop(appLabel, attempt + 1, onDone)
+                } else {
+                    onDone(false, "Shepim, $appLabel ma'lumot oynasi ochilmadi.")
+                }
+                return@postDelayed
+            }
+
+            val nodes = collectNodes(root)
+            val stopKeys = listOf(
+                "принудительно остановить", "остановить",
+                "force stop",
+                "majburiy to'xtatish", "majburiy to\u02BBxtatish", "majburiy to’xtatish",
+                "to'xtatish", "to\u02BBxtatish", "to’xtatish"
+            )
+            val forceBtn = nodes.firstOrNull { n ->
+                if (!n.isVisibleToUser) return@firstOrNull false
+                val t = (n.text?.toString() ?: "").lowercase().trim()
+                val d = (n.contentDescription?.toString() ?: "").lowercase().trim()
+                val vid = (n.viewIdResourceName ?: "").lowercase()
+                stopKeys.any { t == it || d == it || (t.length <= 28 && t.contains(it)) } ||
+                    vid.contains("force_stop") || vid.endsWith(":id/button3")
+            }
+
+            if (forceBtn == null) {
+                if (attempt < 8) {
+                    waitForAppInfoAndForceStop(appLabel, attempt + 1, onDone)
+                } else {
+                    goBack()
+                    onDone(false, "Shepim, $appLabel uchun majburiy to'xtatish tugmasi topilmadi.")
+                }
+                return@postDelayed
+            }
+
+            // Tugma allaqachon o'chiq (disabled) bo'lsa -> ilova avvaldan to'xtagan
+            var clickableTarget: AccessibilityNodeInfo? = forceBtn
+            var isBtnEnabled = forceBtn.isEnabled
+            var cur: AccessibilityNodeInfo? = forceBtn
+            while (cur != null) {
+                if (cur.isClickable) {
+                    clickableTarget = cur
+                    isBtnEnabled = cur.isEnabled && forceBtn.isEnabled
+                    break
+                }
+                cur = cur.parent
+            }
+
+            if (!isBtnEnabled) {
+                mainHandler.postDelayed({ goBack() }, 250)
+                onDone(true, "Shepim, $appLabel allaqachon butunlay o'chirilgan.")
+                return@postDelayed
+            }
+
+            clickNodeOrParent(clickableTarget)
+            waitForForceStopConfirmDialog(appLabel, attempt = 0, onDone = onDone)
+        }, if (attempt == 0) 650L else 280L)
+    }
+
+    private fun waitForForceStopConfirmDialog(
+        appLabel: String,
+        attempt: Int,
+        onDone: (Boolean, String) -> Unit
+    ) {
+        mainHandler.postDelayed({
+            val root = rootInActiveWindow
+            val nodes = collectNodes(root)
+            val cancelKeys = listOf("отмена", "cancel", "bekor", "yo'q")
+            val confirmKeys = listOf(
+                "ок", "ok", "остановить", "принудительно остановить",
+                "force stop", "to'xtatish", "to\u02BBxtatish", "to’xtatish",
+                "majburiy to'xtatish", "ha", "yes"
+            )
+
+            // 1. Standart AlertDialog tasdiqlash tugmasi (android:id/button1)
+            val byId = nodes.firstOrNull { n ->
+                val vid = (n.viewIdResourceName ?: "").lowercase()
+                n.isVisibleToUser && n.isEnabled && (vid == "android:id/button1" || vid.endsWith(":id/button1"))
+            }
+
+            // 2. Dialog ichidagi matnli tugma (Button klassi yoki bosiladigan tugma)
+            val byText = if (byId == null) {
+                nodes.firstOrNull { n ->
+                    if (!n.isVisibleToUser || !n.isEnabled) return@firstOrNull false
+                    val cls = (n.className?.toString() ?: "").lowercase()
+                    val t = (n.text?.toString() ?: "").lowercase().trim()
+                    if (t.isBlank() || cancelKeys.any { t == it }) return@firstOrNull false
+                    val isBtnClass = cls.contains("button") || n.isClickable
+                    isBtnClass && confirmKeys.any { t == it }
+                }
+            } else null
+
+            val confirmBtn = byId ?: byText
+            if (confirmBtn != null) {
+                clickNodeOrParent(confirmBtn)
+                JarvisLogBus.post("[FORCE_STOP] $appLabel butunlay to'xtatildi.")
+                mainHandler.postDelayed({
+                    goBack()
+                    onDone(true, "Xo'p bo'ladi shepim, $appLabel butunlay o'chirildi.")
+                }, 420)
+            } else if (attempt < 5) {
+                waitForForceStopConfirmDialog(appLabel, attempt + 1, onDone)
+            } else {
+                goBack()
+                onDone(false, "Shepim, $appLabel ni tasdiqlash oynasi topilmadi.")
+            }
+        }, if (attempt == 0) 480L else 280L)
     }
 
     fun closeAllApps(): Boolean {

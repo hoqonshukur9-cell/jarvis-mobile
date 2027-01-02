@@ -112,6 +112,11 @@ class OfflineFastBrain(private val context: Context) {
             "gurux" to "guruh",
             "telegramm" to "telegram",
             "telegramim" to "telegram",
+            "butunley" to "butunlay",
+            "yutubey" to "youtube",
+            "tocher" to "o'chir",
+            "ocher" to "o'chir",
+            "o'cher" to "o'chir",
             "teligram" to "telegram",
             "telegrom" to "telegram",
             "tiligram" to "telegram",
@@ -499,6 +504,32 @@ class OfflineFastBrain(private val context: Context) {
             return done("BACK", "Orqaga qaytildi, shepim.")
         }
 
+        // 8.5. Ilovani BUTUNLAY o'chirish (masalan: "yutubni butunlay o'chir" / "butunlay yop" / STT "butunlay yoq")
+        val forceCloseModifiers = listOf("butunlay", "to'liq", "toliq", "umuman", "majburiy", "oxirigacha", "polnostyu", "batamom")
+        val forceCloseVerbs = listOf("yop", "o'chir", "ochir", "yoq", "yo'q", "to'xtat", "toxtat", "chiq", "tugat")
+        if (forceCloseModifiers.any { text.contains(it) } && forceCloseVerbs.any { text.contains(it) }) {
+            val acc = JarvisAccessibilityService.instance
+                ?: return done("NEED_ACCESSIBILITY", "Shepim, ilovani butunlay o'chirish uchun Ruxsatlar bo'limidan Maxsus imkoniyatlarni yoqing.")
+            val targetApp = apps.findApp(text)
+            val pkgToKill: String
+            val labelToKill: String
+            if (targetApp != null) {
+                pkgToKill = targetApp.packageName
+                labelToKill = targetApp.label
+            } else {
+                val fg = JarvisAccessibilityService.currentForegroundPackage
+                if (fg.isBlank() || fg == context.packageName) {
+                    return done("FORCE_CLOSE_NO_APP", "Shepim, qaysi ilovani butunlay o'chirishni ayting. Masalan: YouTube ni butunlay o'chir.")
+                }
+                pkgToKill = fg
+                labelToKill = apps.getInstalledApps().firstOrNull { it.packageName == fg }?.label ?: "Joriy ilova"
+            }
+            acc.forceStopApp(pkgToKill, labelToKill) { _, msg ->
+                JarvisAsyncSpeaker.speak(msg, "FORCE_STOP")
+            }
+            return done("FORCE_CLOSE($labelToKill)", "Xo'p shepim, $labelToKill ni butunlay o'chiryapman.")
+        }
+
         val closeTriggers = listOf("yop", "o'chir", "ochir", "chiqib ket", "chiqib", "chiq", "to'xtat", "toxtat")
         if (closeTriggers.any { text.contains(it) }) {
             val acc = JarvisAccessibilityService.instance
@@ -517,10 +548,10 @@ class OfflineFastBrain(private val context: Context) {
             }
         }
 
-        val explicitOpen = listOf("och", "kir", "ishga tushir", "tushir", "boshla", "ko'rsat", "korsat")
+        val explicitOpenRx = Regex("""\b(?:och|kir|ishga tushir|tushir|boshla|ko'rsat|korsat)""")
         val softOpen = listOf("yoq", "yo'q")
 
-        if (explicitOpen.any { text.contains(it) }) {
+        if (explicitOpenRx.containsMatchIn(text)) {
             val (ok, msg) = apps.openApp(text)
             return done(if (ok) "OPEN_APP" else "APP_NOT_FOUND", msg, true)
         }

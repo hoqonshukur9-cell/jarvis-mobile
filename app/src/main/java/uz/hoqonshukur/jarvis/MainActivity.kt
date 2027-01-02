@@ -59,7 +59,7 @@ class MainActivity : AppCompatActivity() {
         JarvisAsyncSpeaker.mainSpeaker = { msg -> runOnUiThread { voiceEngine.speak(msg) } }
         JarvisAsyncSpeaker.statusUpdater = { msg -> runOnUiThread { statusText.text = msg } }
 
-        appendLog("[TIZIM] J.A.R.V.I.S. Mobile v1.7.4 PRO tayyor.")
+        appendLog("[TIZIM] J.A.R.V.I.S. Mobile v1.7.5 PRO tayyor.")
         appendLog("[OVOZ] Render Neural TTS: ${prefs.ttsServerUrl} (uyg'otilmoqda...)")
         voiceEngine.prewarmServer(force = true)
     }
@@ -98,7 +98,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
         }
         val subtitle = TextView(this).apply {
-            text = "Muallif: Hoqon Shukur  •  v1.7.4 PRO (Telegram OCR • YouTube • Aloqa)"
+            text = "Muallif: Hoqon Shukur  •  v1.7.5 PRO (Telegram OCR • YouTube • ForceStop)"
             textSize = 12f
             setTextColor(Color.parseColor("#7AA2C7"))
             gravity = Gravity.CENTER
