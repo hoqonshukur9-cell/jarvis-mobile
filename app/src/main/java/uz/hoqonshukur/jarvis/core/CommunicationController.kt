@@ -35,6 +35,29 @@ object CommSessionState {
     @Volatile
     var pending: PendingCommAction? = null
 
+    @Volatile
+    var lastContactName: String? = null
+
+    @Volatile
+    var lastPhone: String? = null
+
+    @Volatile
+    var lastUpdatedAtMs: Long = 0L
+
+    fun remember(name: String, phone: String) {
+        lastContactName = name
+        lastPhone = phone
+        lastUpdatedAtMs = System.currentTimeMillis()
+    }
+
+    fun getLastContact(): ContactMatch? {
+        val phone = lastPhone ?: return null
+        if (System.currentTimeMillis() - lastUpdatedAtMs > 600_000L) {
+            return null
+        }
+        return ContactMatch(lastContactName ?: phone, phone)
+    }
+
     fun getActive(): PendingCommAction? {
         val cur = pending ?: return null
         if (System.currentTimeMillis() - cur.createdAtMs > 90_000L) {
@@ -83,7 +106,7 @@ class CommunicationController(private val context: Context) {
         return ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
     }
 
-    fun formatUzbekPhone(raw: String): String? {
+    fun formatUzbekPhone(raw: String, allowForeignWithoutPlus: Boolean = false, hadLik: Boolean = false): String? {
         val trimmed = raw.trim()
         if (Regex("""^\*[\d\*#]+#$""").matches(trimmed)) return trimmed
         val digits = trimmed.filter { it.isDigit() }
@@ -96,8 +119,12 @@ class CommunicationController(private val context: Context) {
                 "+998${digits.substring(1)}"
             digits.length == 12 && digits.startsWith("998") -> "+$digits"
             digits.length == 13 && digits.startsWith("0998") -> "+${digits.substring(1)}"
-            trimmed.startsWith("+") && digits.length in 10..15 -> "+$digits"
-            digits.length in 10..15 -> "+$digits"
+            // Xalqaro raqam faqat aniq "+" bilan va "-lik/-li" siz kelganda (masalan: +7 981...)
+            trimmed.startsWith("+") && !hadLik && digits.length in 10..15 -> "+$digits"
+            // Rossiya mobil raqami 79... (11 xona)
+            !hadLik && digits.length == 11 && digits.startsWith("79") -> "+$digits"
+            // Kontakt kitobidan o'qilgan tayyor xalqaro raqamlar uchun
+            allowForeignWithoutPlus && digits.length in 10..15 -> "+$digits"
             else -> null
         }
     }
@@ -128,10 +155,10 @@ class CommunicationController(private val context: Context) {
         // 1. USSD tekshiruvi (*100#)
         Regex("""\*[\d\*#]+#""").find(norm)?.let { return PhoneParseResult.Valid(it.value) }
 
-        // 2. O'zbekcha so'z-raqamlarni raqamga o'tkazish (masalan: to'qson uchlik -> 93lik)
+        // 2. O'zbekcha so'z-raqamlarni raqamga o'tkazish
         val converted = replaceUzbekNumberWords(norm)
 
-        // 3. Matndan barcha raqam tokenlarini va ularga yopishgan "lik/li" belgisini ajratish
+        // 3. Matndan raqam tokenlarini va ularga yopishgan "lik/li" belgisini ajratish
         val hasPlusPrefix = Regex("""\+\s*\d""").containsMatchIn(converted)
         val tokenRegex = Regex("""(\+?)(\d+)(lik|li|ga|ka|qa|ni|di|dan)?\b""", RegexOption.IGNORE_CASE)
         val rawTokens = mutableListOf<Pair<String, Boolean>>()
@@ -152,29 +179,28 @@ class CommunicationController(private val context: Context) {
         }
 
         // 4. Google STT o'zbekcha son xatolarini aqlli tuzatish:
-        //    903lik -> 93, 200 44 -> 244, 200 40 4 -> 244, 90 3 -> 93, 902 -> 92
+        //    903lik -> 93, 2144 -> 244, 2 100 44 -> 244, 200 44 -> 244, 90 3 -> 93, 902 -> 92
         val repaired = repairUzbekSttTokens(rawTokens)
         val hadLikAnywhere = rawTokens.any { it.second }
 
-        // 5. To'liq raqamni formatlash
+        // 5. Qat'iy +998 formatlash (+93... kabi 10 xonali xato raqamga yo'l qo'ymaydi!)
         val withPlus = if (hasPlusPrefix) "+$repaired" else repaired
-        val formatted = formatUzbekPhone(withPlus)
+        val formatted = formatUzbekPhone(withPlus, allowForeignWithoutPlus = false, hadLik = hadLikAnywhere)
         if (formatted != null) {
-            // Qisqa 3-4 xonali xizmat raqamlari faqat aniq xizmat kodi bo'lsa (101, 102, 103, 104, 1050)
             if (formatted.length in 3..5 && !Regex("""^(10\d|10\d\d|11\d\d)$""").matches(formatted)) {
                 return PhoneParseResult.Incomplete(repaired)
             }
             return PhoneParseResult.Valid(formatted)
         }
 
-        // 6. Chala (6-8 xonali) mobil raqam aniqlansa ogohlantirish
+        // 6. Chala (6-8 xonali) yoki ortiqcha (10+ xonali xato) raqam aniqlansa ogohlantirish
         if (repaired.length in 6..8) {
             val p2 = repaired.take(2)
             if (hadLikAnywhere || p2 in uzMobilePrefixes) {
                 return PhoneParseResult.Incomplete(repaired)
             }
         }
-        if (repaired.length > 9 && repaired.length != 12) {
+        if (repaired.length >= 10) {
             return PhoneParseResult.Incomplete(repaired)
         }
 
@@ -184,7 +210,7 @@ class CommunicationController(private val context: Context) {
     private fun repairUzbekSttTokens(rawTokens: List<Pair<String, Boolean>>): String {
         val tokens = mutableListOf<String>()
         for ((d, hasLik) in rawTokens) {
-            // 0-qoida: "903lik" / "903 lik" / "909lik" / "808lik" -> har doim 2 xonali operator kodi!
+            // 0-qoida: "903lik" / "909lik" / "808lik" -> 2 xonali operator kodi
             val m = Regex("""^([2-9])0([1-9])$""").matchEntire(d)
             if (hasLik && m != null) {
                 tokens.add(m.groupValues[1] + m.groupValues[2])
@@ -199,27 +225,38 @@ class CommunicationController(private val context: Context) {
             return if (joined.startsWith("998") && joined.length >= 12) 12 else 9
         }
 
-        // Agar raqam allaqachon aniq 9 (yoki 12) xonali bo'lsa, tegmaymiz (masalan: 93 200 55 66)
+        // Allaqachon aniq 9 (yoki 12) xonali bo'lsa, tegmaymiz
         if (totalLen() == targetLen()) {
             return tokens.joinToString("")
         }
 
-        // 1-qadam: Yopishgan yuzliklar: 20044 -> 244, 2005 -> 205
+        // 1-qadam: "2" "100" -> "200" (ikki yuz -> 2 100)
+        var i = 0
+        while (i + 1 < tokens.size && totalLen() > targetLen()) {
+            if (Regex("""^[1-9]$""").matches(tokens[i]) && tokens[i + 1] == "100") {
+                tokens[i] = "${tokens[i]}00"
+                tokens.removeAt(i + 1)
+            } else {
+                i++
+            }
+        }
+
+        // 2-qadam: Yopishgan yuzliklar: 20044 -> 244, 2005 -> 205
         if (totalLen() > targetLen()) {
-            for (i in tokens.indices) {
-                val t = tokens[i]
+            for (idx in tokens.indices) {
+                val t = tokens[idx]
                 val m5 = Regex("""^([1-9])00([1-9]\d)$""").matchEntire(t)
                 val m4 = Regex("""^([1-9])00([1-9])$""").matchEntire(t)
                 if (m5 != null && totalLen() - 2 >= targetLen()) {
-                    tokens[i] = m5.groupValues[1] + m5.groupValues[2]
+                    tokens[idx] = m5.groupValues[1] + m5.groupValues[2]
                 } else if (m4 != null && totalLen() - 1 >= targetLen()) {
-                    tokens[i] = m4.groupValues[1] + "0" + m4.groupValues[2]
+                    tokens[idx] = m4.groupValues[1] + "0" + m4.groupValues[2]
                 }
             }
         }
 
-        // 2-qadam: Ajralgan yuzlik + o'nlik + birlik: "200" "40" "4" -> "244"
-        var i = 0
+        // 3-qadam: Ajralgan yuzlik + o'nlik + birlik: "200" "40" "4" -> "244"
+        i = 0
         while (i + 2 < tokens.size && totalLen() > targetLen()) {
             val a = tokens[i]
             val b = tokens[i + 1]
@@ -233,7 +270,7 @@ class CommunicationController(private val context: Context) {
             }
         }
 
-        // 3-qadam: Ajralgan yuzlik + 2 xonali son: "200" "44" -> "244"
+        // 4-qadam: Ajralgan yuzlik + 2 xonali son: "200" "44" -> "244"
         i = 0
         while (i + 1 < tokens.size && totalLen() > targetLen()) {
             val a = tokens[i]
@@ -246,7 +283,7 @@ class CommunicationController(private val context: Context) {
             }
         }
 
-        // 4-qadam: Ajralgan o'nlik + birlik: "90" "3" -> "93", "90" "2" -> "92"
+        // 5-qadam: Ajralgan o'nlik + birlik: "90" "3" -> "93", "90" "2" -> "92"
         i = 0
         while (i + 1 < tokens.size && totalLen() > targetLen()) {
             val a = tokens[i]
@@ -259,7 +296,7 @@ class CommunicationController(private val context: Context) {
             }
         }
 
-        // 5-qadam: Yopishgan o'nlik+birlik: "903" -> "93", "902" -> "92"
+        // 6-qadam: Yopishgan o'nlik+birlik: "903" -> "93", "902" -> "92"
         if (totalLen() > targetLen()) {
             for (idx in tokens.indices) {
                 if (totalLen() <= targetLen()) break
@@ -270,7 +307,7 @@ class CommunicationController(private val context: Context) {
             }
         }
 
-        // 6-qadam: Ajralgan yuzlik + 1 xonali son: "200" "5" -> "205"
+        // 7-qadam: Ajralgan yuzlik + 1 xonali son: "200" "5" -> "205"
         i = 0
         while (i + 1 < tokens.size && totalLen() > targetLen()) {
             val a = tokens[i]
@@ -280,6 +317,46 @@ class CommunicationController(private val context: Context) {
                 tokens.removeAt(i + 1)
             } else {
                 i++
+            }
+        }
+
+        // 8-qadam: Google STT "ikki yuz qirq to'rt" -> "2144" xatosi ([1-9]1XX -> [1-9]XX)
+        // Avval operator kodidan keyingi 3 xonali blok o'rnini (pos 2 yoki 5) tuzatish
+        if (totalLen() > targetLen()) {
+            var pos = 0
+            for (idx in tokens.indices) {
+                if (totalLen() <= targetLen()) break
+                val m = Regex("""^([1-9])1(\d{2})$""").matchEntire(tokens[idx])
+                if (m != null && (pos == 2 || pos == 5)) {
+                    tokens[idx] = m.groupValues[1] + m.groupValues[2]
+                }
+                pos += tokens[idx].length
+            }
+        }
+
+        // Hali ham ortiqcha bo'lsa istalgan [1-9]1XX blokni tuzatish
+        if (totalLen() > targetLen()) {
+            for (idx in tokens.indices) {
+                if (totalLen() <= targetLen()) break
+                val m = Regex("""^([1-9])1(\d{2})$""").matchEntire(tokens[idx])
+                if (m != null) {
+                    tokens[idx] = m.groupValues[1] + m.groupValues[2]
+                }
+            }
+        }
+
+        // 9-qadam: 5 xonali birlashgan blok ichida [2-9]0[1-9] (masalan: 90902 -> 9092)
+        if (totalLen() > targetLen()) {
+            for (idx in tokens.indices) {
+                if (totalLen() <= targetLen()) break
+                val t = tokens[idx]
+                val mLeft = Regex("""^([2-9])0([1-9])(\d{2})$""").matchEntire(t)
+                val mRight = Regex("""^(\d{2})([2-9])0([1-9])$""").matchEntire(t)
+                if (mLeft != null) {
+                    tokens[idx] = mLeft.groupValues[1] + mLeft.groupValues[2] + mLeft.groupValues[3]
+                } else if (mRight != null) {
+                    tokens[idx] = mRight.groupValues[1] + mRight.groupValues[2] + mRight.groupValues[3]
+                }
             }
         }
 
@@ -387,6 +464,22 @@ class CommunicationController(private val context: Context) {
             .trim()
     }
 
+    private fun isReferencingLastNumber(rawCommand: String): Boolean {
+        val norm = FuzzyMatcher.normalizeInput(rawCommand)
+        val refs = listOf(
+            "shu raqam", "o'sha raqam", "osha raqam", "oxirgi raqam", "saqlangan raqam",
+            "shu nomer", "o'sha nomer", "osha nomer", "oxirgi nomer",
+            "shu kontakt", "o'sha kontakt", "osha kontakt", "oxirgi kontakt",
+            "shunga", "unga", "o'shanga", "oshanga"
+        )
+        return refs.any { norm.contains(it) }
+    }
+
+    private fun isValidUzbekPhone(phone: String): Boolean {
+        val d = phone.filter { it.isDigit() }
+        return d.length == 12 && d.startsWith("998")
+    }
+
     fun getAllContacts(): List<ContactMatch> {
         if (!hasPerm(Manifest.permission.READ_CONTACTS)) return emptyList()
         val list = mutableListOf<ContactMatch>()
@@ -409,7 +502,7 @@ class CommunicationController(private val context: Context) {
                     val name = cursor.getString(nameIdx)?.trim().orEmpty()
                     val num = cursor.getString(numIdx)?.trim().orEmpty()
                     if (name.isNotEmpty() && num.isNotEmpty()) {
-                        val fmt = formatUzbekPhone(num) ?: num
+                        val fmt = formatUzbekPhone(num, allowForeignWithoutPlus = true) ?: num
                         val key = "${name.lowercase()}|$fmt"
                         if (seen.add(key)) {
                             list.add(ContactMatch(name, fmt))
@@ -432,13 +525,22 @@ class CommunicationController(private val context: Context) {
         val qNorm = normalizeNameForSearch(cleaned)
         val qTokens = qNorm.split(" ").filter { it.isNotEmpty() }.map { FuzzyMatcher.stripSuffix(it) }
 
-        contacts.firstOrNull { normalizeNameForSearch(it.name) == qNorm }?.let { return it }
+        // 1. Aniq moslik (+998 raqamga ustuvorlik beriladi)
+        val exactMatches = contacts.filter { normalizeNameForSearch(it.name) == qNorm }
+        if (exactMatches.isNotEmpty()) {
+            return exactMatches.firstOrNull { isValidUzbekPhone(it.phone) } ?: exactMatches.first()
+        }
 
-        contacts.firstOrNull { c ->
+        // 2. Qisman moslik (+998 raqamga ustuvorlik beriladi)
+        val partialMatches = contacts.filter { c ->
             val cn = normalizeNameForSearch(c.name)
             cn.contains(qNorm) || (qNorm.length >= 3 && qNorm.contains(cn) && cn.length >= 3)
-        }?.let { return it }
+        }
+        if (partialMatches.isNotEmpty()) {
+            return partialMatches.firstOrNull { isValidUzbekPhone(it.phone) } ?: partialMatches.first()
+        }
 
+        // 3. Tokenlar bo'yicha Fuzzy + Kirill/Lotin qidiruv
         var best: ContactMatch? = null
         var bestScore = Int.MIN_VALUE
 
@@ -456,9 +558,12 @@ class CommunicationController(private val context: Context) {
                     }
                 }
             }
-            if (score > bestScore && score >= 40) {
-                bestScore = score
-                best = c
+            if (score >= 40) {
+                if (isValidUzbekPhone(c.phone)) score += 15
+                if (score > bestScore) {
+                    bestScore = score
+                    best = c
+                }
             }
         }
         return best
@@ -476,12 +581,19 @@ class CommunicationController(private val context: Context) {
             "raqamini ayt", "raqami nima", "raqami qaysi", "raqamini top", "raqamini ber",
             "nomerini ayt", "nomeri nima", "nomerini top", "nomeri qaysi",
             "telefon raqami", "kontaktini top", "kontaktni top",
+            "deganiga", "deganini", "degani", "degan", "ismli", "nomli",
             "jarvis", "iroda", "shepim", "mening", "meni", "iltimos"
         )
         for (p in removePhrases) {
             q = q.replace(p, " ")
         }
-        val stop = setOf("ga", "ka", "qa", "ni", "di", "ning", "sms", "xabar", "habar", "raqam", "nomer", "telefon", "tel", "qil", "qilib", "ber", "yoz", "yubor", "ayt", "top", "nima")
+        val stop = setOf(
+            "ga", "ka", "qa", "ni", "di", "ning",
+            "sms", "xabar", "habar", "raqam", "raqamga", "nomer", "nomerga",
+            "kontakt", "kontaktga", "kantakt", "kantaktga", "telefon", "tel",
+            "qil", "qilib", "ber", "yoz", "yubor", "ayt", "top", "nima",
+            "endi", "shu", "o'sha", "osha", "hozir", "mana", "bu", "unga", "shunga", "bunga"
+        )
         val tokens = q.split(Regex("""\s+"""))
             .map { it.trim() }
             .filter { it.isNotEmpty() && it !in stop }
@@ -491,12 +603,19 @@ class CommunicationController(private val context: Context) {
     }
 
     fun makeCall(rawCommand: String): Pair<String, String> {
+        // 0. "Endi shu raqamga telefon qilib ber" -> oxirgi saqlangan/ishlatilgan raqam
+        if (isReferencingLastNumber(rawCommand)) {
+            val last = CommSessionState.getLastContact()
+                ?: return Pair("NO_LAST_PHONE", "Shepim, oxirgi saqlangan yoki ishlatilgan raqam yo'q. Ism yoki raqamni ayting.")
+            return placeCall(last.phone, last.name)
+        }
+
         when (val parsed = parsePhoneFromText(rawCommand)) {
             is PhoneParseResult.Valid -> return placeCall(parsed.phone, prettyPhone(parsed.phone))
             is PhoneParseResult.Incomplete -> {
                 return Pair(
                     "PHONE_INCOMPLETE",
-                    "Shepim, raqam to'liq eshitilmadi (${parsed.digits.length} ta raqam: ${parsed.digits}). 9 ta raqamni to'liq ayting."
+                    "Shepim, raqam to'g'ri eshitilmadi (${parsed.digits.length} ta raqam: ${parsed.digits}). 9 ta raqamni dona-dona ayting."
                 )
             }
             PhoneParseResult.None -> {}
@@ -514,6 +633,7 @@ class CommunicationController(private val context: Context) {
 
     private fun placeCall(phone: String, displayName: String): Pair<String, String> {
         return try {
+            CommSessionState.remember(displayName, phone)
             val canDirectCall = hasPerm(Manifest.permission.CALL_PHONE)
             val action = if (canDirectCall) Intent.ACTION_CALL else Intent.ACTION_DIAL
             val intent = Intent(action, Uri.parse("tel:${Uri.encode(phone)}")).apply {
@@ -536,6 +656,7 @@ class CommunicationController(private val context: Context) {
         }
         val contact = findContact(rawCommand)
             ?: return Pair("CONTACT_NOT_FOUND", "Shepim, bunday kontakt telefoningizda topilmadi.")
+        CommSessionState.remember(contact.name, contact.phone)
         val pretty = prettyPhone(contact.phone)
         JarvisLogBus.post("[KONTAKT] ${contact.name} -> $pretty")
         return Pair("CONTACT_INFO", "Shepim, ${contact.name} ning raqami: $pretty")
@@ -547,29 +668,29 @@ class CommunicationController(private val context: Context) {
             is PhoneParseResult.Incomplete -> {
                 return Pair(
                     "PHONE_INCOMPLETE",
-                    "Shepim, saqlash uchun raqam to'liq eshitilmadi (${parsed.digits.length} ta raqam: ${parsed.digits}). 9 ta raqamni to'liq ayting."
+                    "Shepim, saqlash uchun raqam to'g'ri eshitilmadi (${parsed.digits.length} ta raqam: ${parsed.digits}). 9 ta raqamni aniq ayting."
                 )
             }
             PhoneParseResult.None -> {
-                return Pair("SAVE_NO_PHONE", "Shepim, saqlash uchun telefon raqamini ayting. Masalan: 90 123 45 67 ni Azizbek deb saqla.")
+                return Pair("SAVE_NO_PHONE", "Shepim, saqlash uchun telefon raqamini ayting. Masalan: 93 244 90 92 ni Murodjon deb saqla.")
             }
         }
 
-        // Ismni ajratish: barcha raqamlar, -lik/-ga qo'shimchalari va saqlash so'zlarini tozalash
         val withoutNumbers = replaceUzbekNumberWords(rawCommand)
             .replace(Regex("""\+?\d+(?:lik|li|ga|ka|qa|ni|di|dan)?\b""", RegexOption.IGNORE_CASE), " ")
             .replace(Regex("""\+?\d[\d\s\-()]*"""), " ")
 
         var nameRaw = FuzzyMatcher.normalizeInput(withoutNumbers)
         val removePhrases = listOf(
-            "sahranit qilib ber", "saxranit qilib ber", "soxranit qilib ber", "sahranek qilib ber",
-            "sahranit qil", "saxranit qil", "soxranit qil", "sahranek qil", "сохранить qil",
+            "sahranit qilib ber", "sahranat qilib ber", "saxranit qilib ber", "soxranit qilib ber", "sahranek qilib ber",
+            "sahranit qil", "sahranat qil", "saxranit qil", "soxranit qil", "sahranek qil", "сохранить qil",
             "saqlab qo'y", "saqlab qoy", "saqlab ber", "yozib qo'y", "yozib qoy", "qo'shib qo'y", "qosh",
-            "kontaktimga", "kantaktimga", "kontaktlarga", "kantaktlarga", "kontaktga", "kantaktga",
+            "kontaktlarimga", "kantaktlarimga", "kontaktimga", "kantaktimga",
+            "kontaktlarga", "kantaktlarga", "kontaktga", "kantaktga",
             "kontaktni", "kantaktni", "kontaktini", "yangi kontakt",
             "raqamini", "raqamni", "raqamdi", "raqami", "nomerini", "nomerni", "nomerdi", "nomeri",
             "deb saqla", "qilib saqla", "sifatida saqla", "qilib ber", "kiritib qo'y", "kirit",
-            "sahranit", "saxranit", "soxranit", "sahranek", "saxranek", "soxranek", "сохранить", "сохранит",
+            "sahranit", "sahranat", "saxranit", "saxranat", "soxranit", "sahranek", "saxranek", "soxranek", "сохранить", "сохранит",
             "saqla", "jarvis", "iroda", "shepim"
         )
         for (p in removePhrases) {
@@ -593,10 +714,22 @@ class CommunicationController(private val context: Context) {
             .trim()
 
         if (contactName.isBlank()) {
-            return Pair("SAVE_NO_NAME", "Shepim, raqamni qanday ism bilan saqlashni ham ayting. Masalan: 90 123 45 67 ni Murod deb saqla.")
+            return Pair("SAVE_NO_NAME", "Shepim, raqamni qanday ism bilan saqlashni ham ayting. Masalan: 93 244 90 92 ni Murodjon deb saqla.")
         }
 
         val pretty = prettyPhone(phone)
+        CommSessionState.remember(contactName, phone)
+
+        // Dublikat tekshiruvi: xuddi shu ism va raqam allaqachon saqlangan bo'lsa takror yozmaymiz
+        val existing = getAllContacts().firstOrNull {
+            normalizeNameForSearch(it.name) == normalizeNameForSearch(contactName) &&
+                it.phone.filter { ch -> ch.isDigit() } == phone.filter { ch -> ch.isDigit() }
+        }
+        if (existing != null) {
+            JarvisLogBus.post("[KONTAKT] Allaqachon bor: $contactName ($pretty)")
+            return Pair("SAVE_EXISTS", "Shepim, $contactName ($pretty) kontaktlaringizda allaqachon mavjud.")
+        }
+
         if (hasPerm(Manifest.permission.WRITE_CONTACTS)) {
             return try {
                 val ops = ArrayList<ContentProviderOperation>()
@@ -665,22 +798,31 @@ class CommunicationController(private val context: Context) {
         var bodyText = match?.groupValues?.get(1)?.trim().orEmpty()
         bodyText = bodyText.removePrefix("deb").removePrefix("matni").removePrefix(":").trim()
 
-        val phone = extractPhoneFromText(beforeTrigger) ?: extractPhoneFromText(norm)
         var targetName = ""
         var targetPhone = ""
 
-        if (phone != null) {
-            targetPhone = phone
-            targetName = prettyPhone(phone)
+        if (isReferencingLastNumber(beforeTrigger.ifBlank { lower })) {
+            val last = CommSessionState.getLastContact()
+                ?: return Pair("NO_LAST_PHONE", "Shepim, oxirgi saqlangan yoki ishlatilgan raqam yo'q. Kimga SMS yozishni ayting.")
+            targetName = last.name
+            targetPhone = last.phone
         } else {
-            if (!hasPerm(Manifest.permission.READ_CONTACTS)) {
-                return Pair("NEED_CONTACTS_PERM", "Shepim, kontaktga SMS yozish uchun Ruxsatlardan Kontaktlar ruxsatini bering.")
+            val phone = extractPhoneFromText(beforeTrigger) ?: extractPhoneFromText(norm)
+            if (phone != null) {
+                targetPhone = phone
+                targetName = prettyPhone(phone)
+            } else {
+                if (!hasPerm(Manifest.permission.READ_CONTACTS)) {
+                    return Pair("NEED_CONTACTS_PERM", "Shepim, kontaktga SMS yozish uchun Ruxsatlardan Kontaktlar ruxsatini bering.")
+                }
+                val contact = findContact(beforeTrigger.ifBlank { lower })
+                    ?: return Pair("SMS_NO_TARGET", "Shepim, kimga SMS yuborishni ayting. Masalan: Murodjonga SMS yoz salom qalaysan.")
+                targetName = contact.name
+                targetPhone = contact.phone
             }
-            val contact = findContact(beforeTrigger.ifBlank { lower })
-                ?: return Pair("SMS_NO_TARGET", "Shepim, kimga SMS yuborishni ayting. Masalan: Azizbekka SMS yoz salom qalaysan.")
-            targetName = contact.name
-            targetPhone = contact.phone
         }
+
+        CommSessionState.remember(targetName, targetPhone)
 
         if (bodyText.isBlank()) {
             CommSessionState.pending = PendingCommAction.AwaitSmsBody(targetName, targetPhone)
@@ -750,6 +892,7 @@ class CommunicationController(private val context: Context) {
 
     private fun sendSmsNow(phone: String, targetName: String, body: String): Pair<String, String> {
         return try {
+            CommSessionState.remember(targetName, phone)
             if (hasPerm(Manifest.permission.SEND_SMS)) {
                 val smsManager: SmsManager = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     context.getSystemService(SmsManager::class.java)

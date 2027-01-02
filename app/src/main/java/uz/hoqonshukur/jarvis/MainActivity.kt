@@ -55,7 +55,7 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread { appendLog(entry) }
         }
 
-        appendLog("[TIZIM] J.A.R.V.I.S. Mobile v1.6.1 PRO tayyor.")
+        appendLog("[TIZIM] J.A.R.V.I.S. Mobile v1.6.2 PRO tayyor.")
         appendLog("[OVOZ] Render Neural TTS: ${prefs.ttsServerUrl} (uyg'otilmoqda...)")
         voiceEngine.prewarmServer(force = true)
     }
@@ -94,7 +94,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
         }
         val subtitle = TextView(this).apply {
-            text = "Muallif: Hoqon Shukur  •  v1.6.1 PRO (Aloqa • SMS • Ovoz)"
+            text = "Muallif: Hoqon Shukur  •  v1.6.2 PRO (Aloqa • SMS • Ovoz)"
             textSize = 12f
             setTextColor(Color.parseColor("#7AA2C7"))
             gravity = Gravity.CENTER
