@@ -148,6 +148,25 @@ class JarvisAccessibilityService : AccessibilityService() {
         return false
     }
 
+    private fun getTelegramRoot(): AccessibilityNodeInfo? {
+        val active = rootInActiveWindow
+        val activePkg = active?.packageName?.toString().orEmpty()
+        if (active != null && TELEGRAM_PKGS.any { activePkg.startsWith(it) }) {
+            return active
+        }
+        try {
+            for (win in windows) {
+                val r = win.root ?: continue
+                val pkg = r.packageName?.toString().orEmpty()
+                if (TELEGRAM_PKGS.any { pkg.startsWith(it) }) {
+                    return r
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return active
+    }
+
     private fun collectNodes(root: AccessibilityNodeInfo?): List<AccessibilityNodeInfo> {
         if (root == null) return emptyList()
         val out = mutableListOf<AccessibilityNodeInfo>()
@@ -232,7 +251,7 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     private fun findBottomEditable(): AccessibilityNodeInfo? {
         val h = resources.displayMetrics.heightPixels
-        val nodes = collectNodes(rootInActiveWindow)
+        val nodes = collectNodes(getTelegramRoot())
         return nodes.filter { it.isEditable && it.isVisibleToUser }
             .maxByOrNull { n ->
                 val r = Rect()
@@ -243,7 +262,7 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     private fun findTopEditable(): AccessibilityNodeInfo? {
         val h = resources.displayMetrics.heightPixels
-        val nodes = collectNodes(rootInActiveWindow)
+        val nodes = collectNodes(getTelegramRoot())
         return nodes.filter { it.isEditable && it.isVisibleToUser }
             .firstOrNull { n ->
                 val r = Rect()
@@ -255,7 +274,7 @@ class JarvisAccessibilityService : AccessibilityService() {
     private fun clickSendButtonInChat(): Boolean {
         val h = resources.displayMetrics.heightPixels
         val w = resources.displayMetrics.widthPixels
-        val nodes = collectNodes(rootInActiveWindow)
+        val nodes = collectNodes(getTelegramRoot())
         val sendKeys = listOf("отправить", "send", "yuborish", "jo'natish")
         val byDesc = nodes.firstOrNull { n ->
             val d = (n.contentDescription?.toString() ?: "").lowercase()
@@ -286,7 +305,7 @@ class JarvisAccessibilityService : AccessibilityService() {
     private fun clickTelegramSearchButton(): Boolean {
         val h = resources.displayMetrics.heightPixels
         val w = resources.displayMetrics.widthPixels
-        val nodes = collectNodes(rootInActiveWindow)
+        val nodes = collectNodes(getTelegramRoot())
         val searchKeys = listOf("поиск", "search", "qidiruv", "qidirish", "искать")
         val target = nodes.firstOrNull { n ->
             val d = (n.contentDescription?.toString() ?: "").lowercase()
@@ -436,29 +455,57 @@ class JarvisAccessibilityService : AccessibilityService() {
             val w = dm.widthPixels
             val h = dm.heightPixels
             val density = dm.density
-            val nodes = collectNodes(rootInActiveWindow)
-            val candidates = mutableListOf<Triple<AccessibilityNodeInfo, String, Int>>()
+            val nodes = collectNodes(getTelegramRoot())
+            val allowGlobal = query.startsWith("@")
 
+            // 1. "Global qidiruv" / "Глобальный поиск" / "Xabarlar" chegarasini topamiz!
+            //    Undan pastdagi begona kanallar/odamlar (masalan: Ramashka, Namangan chati) HECH QACHON ochilmaydi!
+            var cutoffY = (h * 0.88f).toInt()
+            if (!allowGlobal) {
+                val dividerKeys = listOf(
+                    "global qidiruv", "global search", "глобальный поиск",
+                    "xabarlar", "сообщения", "messages"
+                )
+                for (n in nodes) {
+                    if (!n.isVisibleToUser || n.isEditable) continue
+                    val r = Rect()
+                    n.getBoundsInScreen(r)
+                    if (r.top < h * 0.14f || r.top >= cutoffY) continue
+                    val t = (n.text?.toString() ?: n.contentDescription?.toString() ?: "").lowercase().trim()
+                    if (t.length in 5..30 && dividerKeys.any { t == it || t.startsWith(it) }) {
+                        cutoffY = r.top
+                    }
+                }
+            }
+
+            val candidates = mutableListOf<Triple<AccessibilityNodeInfo, String, Int>>()
             for (n in nodes) {
                 if (!n.isVisibleToUser || n.isEditable) continue
                 val r = Rect()
                 n.getBoundsInScreen(r)
-                if (r.top < h * 0.14f || r.bottom > h * 0.88f) continue
-                if (r.height() < (38 * density).toInt() || r.height() > (180 * density).toInt()) continue
-                // Telegram RecyclerListView qatorlari isClickable=false bo'lishi mumkin -> kenglik bo'yicha ham olamiz!
+                if (r.top < h * 0.14f || r.bottom > cutoffY + 12) continue
+                if (r.height() < (36 * density).toInt() || r.height() > (180 * density).toInt()) continue
                 val isRowLike = n.isClickable || n.parent?.isClickable == true || r.width() > w * 0.55f
                 if (!isRowLike) continue
 
                 val desc = n.contentDescription?.toString()?.trim().orEmpty()
-                val combined = if (desc.length >= 2) desc else nodeCombinedText(n)
+                val txt = n.text?.toString()?.trim().orEmpty()
+                val combined = when {
+                    desc.length >= txt.length && desc.length >= 2 -> desc
+                    txt.length >= 2 -> txt
+                    else -> nodeCombinedText(n)
+                }
                 if (combined.length < 2 || isBlacklistedUiText(combined)) continue
                 candidates.add(Triple(n, combined, r.top))
             }
 
             val sortedCands = candidates.sortedBy { it.third }
+            // Faqat chat NOMI (birinchi qism) bo'yicha moslikni tekshirish
             val matched = sortedCands.firstOrNull { (_, txt, _) ->
-                FuzzyMatcher.isNameSimilar(query, txt) ||
-                    queries.any { qv -> FuzzyMatcher.isNameSimilar(qv, txt) }
+                val titlePart = txt.split(Regex("""[\n|,]+""")).firstOrNull()?.trim().orEmpty()
+                val checkText = if (allowGlobal) txt else titlePart
+                FuzzyMatcher.isNameSimilar(query.removePrefix("@"), checkText) ||
+                    queries.any { qv -> FuzzyMatcher.isNameSimilar(qv.removePrefix("@"), checkText) }
             }
 
             if (matched != null) {
@@ -466,13 +513,13 @@ class JarvisAccessibilityService : AccessibilityService() {
                 clickNodeOrParent(matched.first)
                 mainHandler.postDelayed({
                     onOpened(true, label)
-                }, 900)
+                }, 950)
             } else if (index + 1 < queries.size) {
                 startTelegramSearchFlow(queries, index + 1, onOpened)
             } else {
-                onOpened(false, "Shepim, Telegramda $query nomli chat yoki guruh topilmadi.")
+                onOpened(false, "Shepim, shaxsiy chatlaringizda ${queries.firstOrNull() ?: query} nomli odam yoki guruh topilmadi.")
             }
-        }, 1050)
+        }, 1200)
     }
 
     fun sendTelegramViaSearch(
@@ -528,7 +575,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         onDone: (String) -> Unit
     ) {
         val h = resources.displayMetrics.heightPixels
-        val nodes = collectNodes(rootInActiveWindow)
+        val nodes = collectNodes(getTelegramRoot())
         val tabKeys = if (folderType == "groups") {
             listOf("guruhlar", "guruxlar", "guruh", "группы", "groups")
         } else {
@@ -552,7 +599,7 @@ class JarvisAccessibilityService : AccessibilityService() {
                 } else {
                     onDone("Xo'p bo'ladi shepim, Telegramda $sectionName bo'limiga kirildi.")
                 }
-            }, 850)
+            }, 1150)
         } else {
             if (readRows) {
                 scanChatListRows(sectionName, onDone)
@@ -575,7 +622,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         val minRowH = (44 * density).toInt()
         val maxRowH = (165 * density).toInt()
 
-        val nodes = collectNodes(rootInActiveWindow)
+        val nodes = collectNodes(getTelegramRoot())
         val rawCandidates = mutableListOf<Pair<Int, String>>()
 
         for (n in nodes) {
@@ -647,6 +694,13 @@ class JarvisAccessibilityService : AccessibilityService() {
             }
             onDone("Shepim, ${sectionName}dagi oxirgi chatlar: ${top.joinToString(". ")}.")
         } else {
+            val tgRoot = getTelegramRoot()
+            val pkg = tgRoot?.packageName?.toString() ?: "null"
+            val sample = nodes.mapNotNull { n ->
+                val s = (n.contentDescription?.toString() ?: n.text?.toString() ?: "").trim()
+                if (s.length >= 2) s.take(25) else null
+            }.distinct().take(5).joinToString(" / ")
+            JarvisLogBus.post("[TG DEBUG] pkg=$pkg nodes=${nodes.size} sample=$sample")
             onDone("Shepim, ${sectionName} bo'limi ochildi, lekin ekrandan chat matnlari o'qilmadi.")
         }
     }
@@ -694,7 +748,7 @@ class JarvisAccessibilityService : AccessibilityService() {
             ensureOnTelegramMainList {
                 // 1-bosqich: Avval Guruhlar bo'limidan topib ko'ramiz
                 val h = resources.displayMetrics.heightPixels
-                val nodes = collectNodes(rootInActiveWindow)
+                val nodes = collectNodes(getTelegramRoot())
                 val tabKeys = listOf("guruhlar", "guruxlar", "guruh", "группы", "groups")
                 val tab = nodes.firstOrNull { n ->
                     val t = nodeCombinedText(n).lowercase()
@@ -727,7 +781,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         val minRowH = (44 * density).toInt()
         val maxRowH = (165 * density).toInt()
 
-        val nodes = collectNodes(rootInActiveWindow)
+        val nodes = collectNodes(getTelegramRoot())
         val matchedRow = nodes.filter { n ->
             if (!n.isVisibleToUser || n.isEditable) return@filter false
             val r = Rect()
@@ -782,7 +836,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         val dm = resources.displayMetrics
         val h = dm.heightPixels
         val density = dm.density
-        val nodes = collectNodes(rootInActiveWindow)
+        val nodes = collectNodes(getTelegramRoot())
         val rawItems = mutableListOf<Pair<Int, String>>()
         val seen = mutableSetOf<String>()
 
@@ -847,7 +901,7 @@ class JarvisAccessibilityService : AccessibilityService() {
     fun playLatestVoiceMessageInOpenChat(onDone: (Boolean, String) -> Unit) {
         mainHandler.post {
             val h = resources.displayMetrics.heightPixels
-            val nodes = collectNodes(rootInActiveWindow)
+            val nodes = collectNodes(getTelegramRoot())
             val voiceKeys = listOf("голосовое сообщение", "voice message", "ovozli xabar", "воспроизвести", "play voice", "аудиосообщение")
 
             val voiceNode = nodes.filter { n ->

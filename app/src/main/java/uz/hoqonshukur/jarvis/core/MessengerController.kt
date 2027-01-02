@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import uz.hoqonshukur.jarvis.service.JarvisAccessibilityService
+import uz.hoqonshukur.jarvis.service.JarvisNotificationService
 import uz.hoqonshukur.jarvis.service.MessengerInbox
 import java.net.URLEncoder
 
@@ -130,8 +131,12 @@ class MessengerController(
             return Pair("TG_NO_TARGET", "Shepim, Telegramda kimga yozishni ayting. Masalan: Telegramdan Hamidulloga ertaga ko'rishamiz deb yozvor.")
         }
 
-        val contactPhone = explicitPhone ?: comm.findContact(displayName)?.phone
-        val variants = buildSearchVariants(displayName)
+        val matchedContact = if (explicitPhone == null) comm.findContact(displayName) else null
+        val contactPhone = explicitPhone ?: matchedContact?.phone
+        val variants = linkedSetOf<String>().apply {
+            addAll(buildSearchVariants(displayName))
+            matchedContact?.name?.let { addAll(buildSearchVariants(it)) }
+        }.toList()
 
         if (bodyText.isBlank()) {
             MessengerSessionState.pending = PendingMessengerAction.AwaitTelegramBody(variants, displayName, contactPhone)
@@ -259,6 +264,7 @@ class MessengerController(
     fun handleReadPersonalMessages(rawCommand: String): Pair<String, String> {
         val low = rawCommand.lowercase()
         val forceOpenTelegram = low.contains("kirib") || low.contains("ochib") || low.contains("telegramga") || low.contains("telegramda")
+        JarvisNotificationService.instance?.syncActiveNotifications()
         val personal = MessengerInbox.getPersonalMessages()
 
         if (!forceOpenTelegram && personal.isNotEmpty()) {
@@ -296,6 +302,7 @@ class MessengerController(
     // Barcha guruhlardagi yangiliklar (TG_READ_GROUPS) YOKI aniq nomlangan guruhni o'qish (TG_READ_SPECIFIC_GROUP)
     fun handleReadGroupMessages(rawCommand: String): Pair<String, String> {
         val groupQuery = extractGroupName(rawCommand)
+        JarvisNotificationService.instance?.syncActiveNotifications()
         val inboxMsgs = MessengerInbox.getGroupMessages(groupQuery)
         val forceOpen = rawCommand.lowercase().contains("kir") || rawCommand.lowercase().contains("och") || rawCommand.lowercase().contains("telegram")
 
@@ -427,65 +434,123 @@ class MessengerController(
     private fun extractTargetAndBody(raw: String): Pair<String, String> {
         var s = raw.trim()
             .replace("\u02BB", "'").replace("\u02BC", "'").replace("’", "'").replace("‘", "'")
-        s = s.replace(
-            Regex("""^(?:jarvis|iroda)?\s*(?:telegramga kirib|telegramga|telegramdan|telegramda|telegram|tgdan|tgda|tg|vatsapga kirib|vatsapdan|vatsapda|vatsap|whatsappdan|whatsappda|whatsapp)?\s*""", RegexOption.IGNORE_CASE),
-            ""
-        ).trim()
 
-        s = s.replace(Regex("""\b(?:deganiga|deganini|degani|degan|ismliga|ismli|nomliga|nomli)\b""", RegexOption.IGNORE_CASE), "ga")
-        s = s.replace(Regex("""\s+ga\b""", RegexOption.IGNORE_CASE), "ga")
+        // 1. Boshlang'ich navigatsiya iboralarini bosqichma-bosqich tozalash:
+        //    "telegram lichkamga kir va unda ...", "telegram chatlarimda ...", "telegramga kirib ..."
+        val leadPatterns = listOf(
+            Regex("""^(?:jarvis|iroda)\s+""", RegexOption.IGNORE_CASE),
+            Regex("""^(?:telegram\w*|teligram\w*|tg\w*|vatsap\w*|whatsapp\w*)\s+""", RegexOption.IGNORE_CASE),
+            Regex("""^(?:kirib|ochib|kir|och)\s+""", RegexOption.IGNORE_CASE),
+            Regex("""^(?:shaxsiy\w*|shahsiy\w*|lichka\w*|chatlar\w*|chatim\w*|guruhlar\w*|guruppalar\w*|gruppalar\w*)\s+""", RegexOption.IGNORE_CASE),
+            Regex("""^(?:kirib|ochib|kir|och)\s+""", RegexOption.IGNORE_CASE),
+            Regex("""^(?:va\s+)?(?:unda|u\s+yerda|ichida|ichidan|ichiga)\s+""", RegexOption.IGNORE_CASE)
+        )
+        repeat(4) {
+            var changed = false
+            for (pat in leadPatterns) {
+                val next = pat.replaceFirst(s, "").trim()
+                if (next != s) {
+                    s = next
+                    changed = true
+                }
+            }
+            if (!changed) return@repeat
+        }
+
+        // 2. Qabul qiluvchi nomidan keyingi to'ldiruvchi iboralarni aniq ajratish ("degan odamga", "deganga kir va unga")
+        val targetMarker = " __TO__ "
+        s = s.replace(
+            Regex("""\s+(?:degan\s+odamga|degan\s+kishiga|degan\s+chatga|degan\s+guruhga|deganiga|deganga|deganini|degani|degan|ismli\s+odamga|ismliga|ismli|nomliga|nomli)\b""", RegexOption.IGNORE_CASE),
+            targetMarker
+        )
+        // "yellov __TO__ kir va unga ishlar qalay" -> "yellov __TO__ ishlar qalay"
+        s = s.replace(
+            Regex("""__TO__\s+(?:(?:kirib|kir|ochib|och)\s+)?(?:va\s+)?(?:unga|shunga|o'shanga|oshanga)\b""", RegexOption.IGNORE_CASE),
+            "__TO__"
+        )
+        s = s.replace(
+            Regex("""(ga|ka|qa)\b\s+(?:(?:kirib|kir|ochib|och)\s+)?(?:va\s+)?(?:unga|shunga|o'shanga|oshanga)\b""", RegexOption.IGNORE_CASE),
+            "$1"
+        )
+        s = s.replace(Regex("""__TO__\s+(?:kirib|kir)\s+""", RegexOption.IGNORE_CASE), "__TO__ ")
         s = s.replace(Regex("""\s+"""), " ").trim()
 
+        // 3. A-tartib: "<TARGET> <BODY> deb [sms/xabar/telegram] yoz..."
         val debPattern = Regex(
-            """^(.+?)\s+(.+?)\s+deb\s+(?:telegram\s+|vatsap\s+|javob\s+|xabar\s+|sms\s+)?(?:yozvor|yozib yubor|yozib ber|yozib qo'y|yoz|yubor|jo'nat|jonat|tashla|ayt).*$""",
+            """^(.+?)\s+deb\s+(?:telegram\s+|vatsap\s+|javob\s+|xabar\s+|habar\s+|sms\s+)?(?:yozvor|yozib\s+yubor|yozib\s+ber|yozib\s+qo'y|yozib\s+qoy|yoz|yubor|jo'nat|jonat|tashla|ayt).*$""",
             RegexOption.IGNORE_CASE
         )
         debPattern.find(s)?.let { m ->
-            val leftAll = m.groupValues[1].trim()
-            val rightBody = m.groupValues[2].trim()
-            val splitTarget = splitRecipientPrefix("$leftAll $rightBody")
+            val content = m.groupValues[1].trim()
+            if (content.contains("__TO__")) {
+                val idx = content.indexOf("__TO__")
+                val target = cleanTargetName(content.substring(0, idx))
+                val body = content.substring(idx + 6).trim()
+                return Pair(target, body)
+            }
+            val splitTarget = splitRecipientPrefix(content)
             if (splitTarget != null) {
                 return Pair(cleanTargetName(splitTarget.first), splitTarget.second.trim())
             }
-            return Pair(cleanTargetName(leftAll), rightBody)
+            val parts = content.split(" ", limit = 2)
+            return if (parts.size == 2) Pair(cleanTargetName(parts[0]), parts[1].trim())
+            else Pair(cleanTargetName(content), "")
         }
 
+        // 4. B-tartib: "<TARGET>ga (sms/xabar/telegram) yoz <BODY>"
         val afterVerb = Regex(
-            """^(.*?)(?:telegramdan|telegramda|telegram|vatsapdan|vatsap|whatsapp|javob|xabar|habar)?\s*(?:yozvor|yozib yubor|yozib ber|yoz|yuborib ber|yubor|jo'natib ber|jo'nat|jonat|tashla)\s*[:,\-]?\s*(.*)$""",
+            """^(.*?)(?:telegramdan|telegramda|telegram|vatsapdan|vatsap|whatsapp|javob|xabar|habar|sms)?\s*(?:yozvor|yozib\s+yubor|yozib\s+ber|yoz|yuborib\s+ber|yubor|jo'natib\s+ber|jo'nat|jonat|tashla)\s*[:,\-]?\s*(.*)$""",
             RegexOption.IGNORE_CASE
         )
         afterVerb.find(s)?.let { m ->
-            val target = cleanTargetName(m.groupValues[1])
-            val body = m.groupValues[2].removePrefix("deb").trim()
-            if (target.isNotBlank() || body.isNotBlank()) {
-                return Pair(target, body)
+            val left = m.groupValues[1].trim()
+            val right = m.groupValues[2].removePrefix("deb").trim()
+            if (left.contains("__TO__")) {
+                val idx = left.indexOf("__TO__")
+                val target = cleanTargetName(left.substring(0, idx))
+                val midBody = left.substring(idx + 6).trim()
+                return Pair(target, right.ifBlank { midBody })
+            }
+            if (right.isBlank()) {
+                val splitTarget = splitRecipientPrefix(left)
+                if (splitTarget != null) {
+                    return Pair(cleanTargetName(splitTarget.first), splitTarget.second.trim())
+                }
+            }
+            val target = cleanTargetName(left)
+            if (target.isNotBlank() || right.isNotBlank()) {
+                return Pair(target, right)
             }
         }
 
-        return Pair(cleanTargetName(s), "")
+        return Pair(cleanTargetName(s.replace("__TO__", " ")), "")
     }
 
     private fun splitRecipientPrefix(phrase: String): Pair<String, String>? {
-        val rx = Regex("""^((?:\+?\d[\d\s\-]{5,16}\d\s*(?:raqamiga|raqamga|ga)?)|(?:[a-zA-Zа-яА-ЯўқғҳЎҚҒҲ']+?(?:ga|ka|qa)))\s+(.+)$""", RegexOption.IGNORE_CASE)
+        val rx = Regex("""^((?:\+?\d[\d\s\-]{5,16}\d\s*(?:raqamiga|raqamga|ga)?)|(?:[a-zA-Zа-яА-ЯўқғҳЎҚҒҲ'@_0-9\-]+?(?:ga|ka|qa)))\s+(.+)$""", RegexOption.IGNORE_CASE)
         val m = rx.find(phrase.trim()) ?: return null
         return Pair(m.groupValues[1].trim(), m.groupValues[2].trim())
     }
 
     private fun cleanTargetName(raw: String): String {
-        var q = FuzzyMatcher.normalizeInput(raw)
+        var q = FuzzyMatcher.normalizeInput(raw.replace("__TO__", " "))
         val stripPhrases = listOf(
             "telegramga kirib", "telegramga", "telegramdan", "telegramda", "telegram",
             "vatsapga kirib", "vatsapga", "vatsapdan", "vatsapda", "vatsap", "whatsapp",
+            "shaxsiyimga", "shaxsiyga", "shahsiyimga", "shahsiyga", "lichkamga", "lichkaga",
+            "chatlarimda", "chatlarimga", "chatlarda", "chatlarga", "chatlarim",
             "kirib ber", "kirib", "ochib", "raqamiga", "raqamga", "nomeriga", "nomerga",
-            "deganiga", "deganini", "degani", "degan", "ismli", "nomli",
-            "javob", "xabar", "habar", "sms", "jarvis", "iroda", "shepim", "iltimos"
+            "degan odamga", "deganiga", "deganga", "deganini", "degani", "degan", "ismli", "nomli",
+            "javob", "xabar", "habar", "sms", "jarvis", "iroda", "shepim", "iltimos", "odamga", "odam"
         )
         for (p in stripPhrases) q = q.replace(p, " ")
-        val stop = setOf("ga", "ka", "qa", "ni", "di", "deb", "yoz", "yozvor", "yubor", "jonat", "jo'nat", "ber", "qil")
+        val stop = setOf("ga", "ka", "qa", "ni", "di", "deb", "yoz", "yozvor", "yubor", "jonat", "jo'nat", "ber", "qil", "kir", "och", "va", "unda", "unga", "shunga")
         val tokens = q.split(Regex("""\s+"""))
             .filter { it.isNotEmpty() && it !in stop }
             .map { tk ->
-                if (tk.any { it.isDigit() }) tk else FuzzyMatcher.stripSuffix(tk)
+                if (tk.any { it.isDigit() }) tk
+                else if (tk.length == 4 && (tk.endsWith("ga") || tk.endsWith("ka") || tk.endsWith("qa"))) tk.dropLast(2)
+                else FuzzyMatcher.stripSuffix(tk)
             }
             .filter { it.isNotEmpty() && it !in stop }
         return tokens.joinToString(" ").trim()

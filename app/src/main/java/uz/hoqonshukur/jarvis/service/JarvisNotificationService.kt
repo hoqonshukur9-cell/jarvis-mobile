@@ -133,7 +133,18 @@ class JarvisNotificationService : NotificationListenerService() {
         super.onListenerConnected()
         instance = this
         MessengerInbox.isConnected = true
+        syncActiveNotifications()
         JarvisLogBus.post("[NOTIF] Xabarlar kuzatuvchisi ulandi.")
+    }
+
+    fun syncActiveNotifications() {
+        try {
+            val list = activeNotifications ?: return
+            for (sbn in list) {
+                onNotificationPosted(sbn)
+            }
+        } catch (_: Exception) {
+        }
     }
 
     override fun onListenerDisconnected() {
