@@ -19,6 +19,12 @@ data class ContactMatch(
     val phone: String
 )
 
+sealed class PhoneParseResult {
+    data class Valid(val phone: String) : PhoneParseResult()
+    data class Incomplete(val digits: String) : PhoneParseResult()
+    object None : PhoneParseResult()
+}
+
 sealed class PendingCommAction(val createdAtMs: Long = System.currentTimeMillis()) {
     data class AwaitSmsBody(val targetName: String, val phone: String) : PendingCommAction()
     data class ConfirmSmsSend(val targetName: String, val phone: String, val body: String) : PendingCommAction()
@@ -44,6 +50,11 @@ object CommSessionState {
 }
 
 class CommunicationController(private val context: Context) {
+
+    private val uzMobilePrefixes = setOf(
+        "90", "91", "93", "94", "95", "97", "98", "99",
+        "88", "77", "55", "50", "33", "20", "71", "74"
+    )
 
     private val uzNumberWords = mapOf(
         "nol" to 0, "нол" to 0, "ноль" to 0,
@@ -85,9 +96,8 @@ class CommunicationController(private val context: Context) {
                 "+998${digits.substring(1)}"
             digits.length == 12 && digits.startsWith("998") -> "+$digits"
             digits.length == 13 && digits.startsWith("0998") -> "+${digits.substring(1)}"
-            digits.length in 7..15 -> {
-                if (trimmed.startsWith("+")) "+$digits" else digits
-            }
+            trimmed.startsWith("+") && digits.length in 10..15 -> "+$digits"
+            digits.length in 10..15 -> "+$digits"
             else -> null
         }
     }
@@ -101,6 +111,13 @@ class CommunicationController(private val context: Context) {
     }
 
     fun extractPhoneFromText(rawText: String): String? {
+        return when (val r = parsePhoneFromText(rawText)) {
+            is PhoneParseResult.Valid -> r.phone
+            else -> null
+        }
+    }
+
+    fun parsePhoneFromText(rawText: String): PhoneParseResult {
         val norm = rawText
             .replace("\u02BB", "'")
             .replace("\u02BC", "'")
@@ -108,27 +125,178 @@ class CommunicationController(private val context: Context) {
             .replace("‘", "'")
             .replace("`", "'")
 
-        Regex("""\*[\d\*#]+#""").find(norm)?.let { return it.value }
+        // 1. USSD tekshiruvi (*100#)
+        Regex("""\*[\d\*#]+#""").find(norm)?.let { return PhoneParseResult.Valid(it.value) }
 
+        // 2. O'zbekcha so'z-raqamlarni raqamga o'tkazish (masalan: to'qson uchlik -> 93lik)
         val converted = replaceUzbekNumberWords(norm)
 
-        val candidateRegex = Regex("""\+?\d[\d\s\-()]{6,18}\d""")
-        for (m in candidateRegex.findAll(converted)) {
-            val formatted = formatUzbekPhone(m.value)
-            if (formatted != null) return formatted
+        // 3. Matndan barcha raqam tokenlarini va ularga yopishgan "lik/li" belgisini ajratish
+        val hasPlusPrefix = Regex("""\+\s*\d""").containsMatchIn(converted)
+        val tokenRegex = Regex("""(\+?)(\d+)(lik|li|ga|ka|qa|ni|di|dan)?\b""", RegexOption.IGNORE_CASE)
+        val rawTokens = mutableListOf<Pair<String, Boolean>>()
+        val words = converted.split(Regex("""\s+""")).filter { it.isNotEmpty() }
+
+        for (idx in words.indices) {
+            val w = words[idx].trim(',', '.', '!', '?', ';', ':')
+            val m = tokenRegex.find(w) ?: continue
+            val digits = m.groupValues[2]
+            val suffix = m.groupValues[3].lowercase()
+            val nextWord = if (idx + 1 < words.size) words[idx + 1].lowercase().trim(',', '.', '!', '?') else ""
+            val hasLik = suffix == "lik" || suffix == "li" || nextWord == "lik" || nextWord == "li"
+            rawTokens.add(Pair(digits, hasLik))
         }
 
-        Regex("""\b(10[0-9]|10[0-9]{2}|11[0-9]{2})\b""").find(converted)?.let {
-            return it.value
+        if (rawTokens.isEmpty()) {
+            return PhoneParseResult.None
         }
 
-        val allDigits = converted.filter { it.isDigit() }
-        if (allDigits.length == 9 || (allDigits.length == 12 && allDigits.startsWith("998")) ||
-            (allDigits.length == 10 && (allDigits.startsWith("8") || allDigits.startsWith("0")))
-        ) {
-            return formatUzbekPhone(allDigits)
+        // 4. Google STT o'zbekcha son xatolarini aqlli tuzatish:
+        //    903lik -> 93, 200 44 -> 244, 200 40 4 -> 244, 90 3 -> 93, 902 -> 92
+        val repaired = repairUzbekSttTokens(rawTokens)
+        val hadLikAnywhere = rawTokens.any { it.second }
+
+        // 5. To'liq raqamni formatlash
+        val withPlus = if (hasPlusPrefix) "+$repaired" else repaired
+        val formatted = formatUzbekPhone(withPlus)
+        if (formatted != null) {
+            // Qisqa 3-4 xonali xizmat raqamlari faqat aniq xizmat kodi bo'lsa (101, 102, 103, 104, 1050)
+            if (formatted.length in 3..5 && !Regex("""^(10\d|10\d\d|11\d\d)$""").matches(formatted)) {
+                return PhoneParseResult.Incomplete(repaired)
+            }
+            return PhoneParseResult.Valid(formatted)
         }
-        return null
+
+        // 6. Chala (6-8 xonali) mobil raqam aniqlansa ogohlantirish
+        if (repaired.length in 6..8) {
+            val p2 = repaired.take(2)
+            if (hadLikAnywhere || p2 in uzMobilePrefixes) {
+                return PhoneParseResult.Incomplete(repaired)
+            }
+        }
+        if (repaired.length > 9 && repaired.length != 12) {
+            return PhoneParseResult.Incomplete(repaired)
+        }
+
+        return PhoneParseResult.None
+    }
+
+    private fun repairUzbekSttTokens(rawTokens: List<Pair<String, Boolean>>): String {
+        val tokens = mutableListOf<String>()
+        for ((d, hasLik) in rawTokens) {
+            // 0-qoida: "903lik" / "903 lik" / "909lik" / "808lik" -> har doim 2 xonali operator kodi!
+            val m = Regex("""^([2-9])0([1-9])$""").matchEntire(d)
+            if (hasLik && m != null) {
+                tokens.add(m.groupValues[1] + m.groupValues[2])
+            } else {
+                tokens.add(d)
+            }
+        }
+
+        fun totalLen(): Int = tokens.sumOf { it.length }
+        fun targetLen(): Int {
+            val joined = tokens.joinToString("")
+            return if (joined.startsWith("998") && joined.length >= 12) 12 else 9
+        }
+
+        // Agar raqam allaqachon aniq 9 (yoki 12) xonali bo'lsa, tegmaymiz (masalan: 93 200 55 66)
+        if (totalLen() == targetLen()) {
+            return tokens.joinToString("")
+        }
+
+        // 1-qadam: Yopishgan yuzliklar: 20044 -> 244, 2005 -> 205
+        if (totalLen() > targetLen()) {
+            for (i in tokens.indices) {
+                val t = tokens[i]
+                val m5 = Regex("""^([1-9])00([1-9]\d)$""").matchEntire(t)
+                val m4 = Regex("""^([1-9])00([1-9])$""").matchEntire(t)
+                if (m5 != null && totalLen() - 2 >= targetLen()) {
+                    tokens[i] = m5.groupValues[1] + m5.groupValues[2]
+                } else if (m4 != null && totalLen() - 1 >= targetLen()) {
+                    tokens[i] = m4.groupValues[1] + "0" + m4.groupValues[2]
+                }
+            }
+        }
+
+        // 2-qadam: Ajralgan yuzlik + o'nlik + birlik: "200" "40" "4" -> "244"
+        var i = 0
+        while (i + 2 < tokens.size && totalLen() > targetLen()) {
+            val a = tokens[i]
+            val b = tokens[i + 1]
+            val c = tokens[i + 2]
+            if (Regex("""^[1-9]00$""").matches(a) && Regex("""^[1-9]0$""").matches(b) && Regex("""^[1-9]$""").matches(c)) {
+                tokens[i] = "${a[0]}${b[0]}$c"
+                tokens.removeAt(i + 2)
+                tokens.removeAt(i + 1)
+            } else {
+                i++
+            }
+        }
+
+        // 3-qadam: Ajralgan yuzlik + 2 xonali son: "200" "44" -> "244"
+        i = 0
+        while (i + 1 < tokens.size && totalLen() > targetLen()) {
+            val a = tokens[i]
+            val b = tokens[i + 1]
+            if (Regex("""^[1-9]00$""").matches(a) && Regex("""^[1-9]\d$""").matches(b)) {
+                tokens[i] = "${a[0]}$b"
+                tokens.removeAt(i + 1)
+            } else {
+                i++
+            }
+        }
+
+        // 4-qadam: Ajralgan o'nlik + birlik: "90" "3" -> "93", "90" "2" -> "92"
+        i = 0
+        while (i + 1 < tokens.size && totalLen() > targetLen()) {
+            val a = tokens[i]
+            val b = tokens[i + 1]
+            if (Regex("""^[2-9]0$""").matches(a) && Regex("""^[1-9]$""").matches(b)) {
+                tokens[i] = "${a[0]}$b"
+                tokens.removeAt(i + 1)
+            } else {
+                i++
+            }
+        }
+
+        // 5-qadam: Yopishgan o'nlik+birlik: "903" -> "93", "902" -> "92"
+        if (totalLen() > targetLen()) {
+            for (idx in tokens.indices) {
+                if (totalLen() <= targetLen()) break
+                val m = Regex("""^([2-9])0([1-9])$""").matchEntire(tokens[idx])
+                if (m != null) {
+                    tokens[idx] = m.groupValues[1] + m.groupValues[2]
+                }
+            }
+        }
+
+        // 6-qadam: Ajralgan yuzlik + 1 xonali son: "200" "5" -> "205"
+        i = 0
+        while (i + 1 < tokens.size && totalLen() > targetLen()) {
+            val a = tokens[i]
+            val b = tokens[i + 1]
+            if (Regex("""^[1-9]00$""").matches(a) && Regex("""^[1-9]$""").matches(b)) {
+                tokens[i] = "${a[0]}0$b"
+                tokens.removeAt(i + 1)
+            } else {
+                i++
+            }
+        }
+
+        return tokens.joinToString("")
+    }
+
+    private fun lookupNumberWord(token: String): Pair<Int?, String> {
+        val clean = token.trim(',', '.', '!', '?')
+        uzNumberWords[clean]?.let { return Pair(it, "") }
+        val suffixes = listOf("lik", "li", "ga", "ka", "qa", "ni", "di", "dan")
+        for (suf in suffixes) {
+            if (clean.length > suf.length + 1 && clean.endsWith(suf)) {
+                val base = clean.removeSuffix(suf)
+                uzNumberWords[base]?.let { return Pair(it, if (suf == "lik" || suf == "li") "lik" else "") }
+            }
+        }
+        return Pair(null, "")
     }
 
     private fun replaceUzbekNumberWords(input: String): String {
@@ -136,21 +304,23 @@ class CommunicationController(private val context: Context) {
         val out = mutableListOf<String>()
         var i = 0
         while (i < tokens.size) {
-            val clean = tokens[i].trim(',', '.', '!', '?')
-            val v = uzNumberWords[clean]
+            val (v, _) = lookupNumberWord(tokens[i])
             if (v == null) {
                 out.add(tokens[i])
                 i++
                 continue
             }
             val seq = mutableListOf<Int>()
+            var trailingLik = ""
             while (i < tokens.size) {
-                val tk = tokens[i].trim(',', '.', '!', '?')
-                val num = uzNumberWords[tk] ?: break
+                val (num, suf) = lookupNumberWord(tokens[i])
+                if (num == null) break
                 seq.add(num)
+                if (suf.isNotEmpty()) trailingLik = suf
                 i++
+                if (suf.isNotEmpty()) break
             }
-            out.add(parseSpokenNumberSequence(seq))
+            out.add(parseSpokenNumberSequence(seq) + trailingLik)
         }
         return out.joinToString(" ")
     }
@@ -311,7 +481,7 @@ class CommunicationController(private val context: Context) {
         for (p in removePhrases) {
             q = q.replace(p, " ")
         }
-        val stop = setOf("ga", "ka", "qa", "ni", "di", "ning", "sms", "xabar", "habar", "raqam", "nomer", "telefon", "tel", "qil", "ber", "yoz", "yubor", "ayt", "top", "nima")
+        val stop = setOf("ga", "ka", "qa", "ni", "di", "ning", "sms", "xabar", "habar", "raqam", "nomer", "telefon", "tel", "qil", "qilib", "ber", "yoz", "yubor", "ayt", "top", "nima")
         val tokens = q.split(Regex("""\s+"""))
             .map { it.trim() }
             .filter { it.isNotEmpty() && it !in stop }
@@ -321,9 +491,15 @@ class CommunicationController(private val context: Context) {
     }
 
     fun makeCall(rawCommand: String): Pair<String, String> {
-        val phoneFromSpeech = extractPhoneFromText(rawCommand)
-        if (phoneFromSpeech != null) {
-            return placeCall(phoneFromSpeech, prettyPhone(phoneFromSpeech))
+        when (val parsed = parsePhoneFromText(rawCommand)) {
+            is PhoneParseResult.Valid -> return placeCall(parsed.phone, prettyPhone(parsed.phone))
+            is PhoneParseResult.Incomplete -> {
+                return Pair(
+                    "PHONE_INCOMPLETE",
+                    "Shepim, raqam to'liq eshitilmadi (${parsed.digits.length} ta raqam: ${parsed.digits}). 9 ta raqamni to'liq ayting."
+                )
+            }
+            PhoneParseResult.None -> {}
         }
 
         if (!hasPerm(Manifest.permission.READ_CONTACTS)) {
@@ -366,30 +542,58 @@ class CommunicationController(private val context: Context) {
     }
 
     fun saveContact(rawCommand: String): Pair<String, String> {
-        val phone = extractPhoneFromText(rawCommand)
-            ?: return Pair("SAVE_NO_PHONE", "Shepim, saqlash uchun telefon raqamini ayting. Masalan: 90 123 45 67 ni Azizbek deb saqla.")
-
-        val withoutNumbers = replaceUzbekNumberWords(rawCommand)
-            .replace(Regex("""\+?\d[\d\s\-()]*"""), " ")
-        var nameRaw = FuzzyMatcher.normalizeInput(withoutNumbers)
-        val removeWords = listOf(
-            "kontaktga saqla", "kontaktni saqla", "kontakt saqla", "yangi kontakt",
-            "raqamni saqla", "raqam saqla", "nomerni saqla", "nomer saqla",
-            "deb saqla", "qilib saqla", "sifatida saqla", "saqlab qo'y", "saqlab qoy", "saqla",
-            "qo'shib qo'y", "qosh", "yozib qo'y", "yozib qoy", "deb", "kontakt", "raqam", "nomer",
-            "jarvis", "iroda", "shepim", "bu", "shu", "ni", "ga"
-        )
-        for (w in removeWords) {
-            nameRaw = nameRaw.replace(w, " ")
+        val phone = when (val parsed = parsePhoneFromText(rawCommand)) {
+            is PhoneParseResult.Valid -> parsed.phone
+            is PhoneParseResult.Incomplete -> {
+                return Pair(
+                    "PHONE_INCOMPLETE",
+                    "Shepim, saqlash uchun raqam to'liq eshitilmadi (${parsed.digits.length} ta raqam: ${parsed.digits}). 9 ta raqamni to'liq ayting."
+                )
+            }
+            PhoneParseResult.None -> {
+                return Pair("SAVE_NO_PHONE", "Shepim, saqlash uchun telefon raqamini ayting. Masalan: 90 123 45 67 ni Azizbek deb saqla.")
+            }
         }
+
+        // Ismni ajratish: barcha raqamlar, -lik/-ga qo'shimchalari va saqlash so'zlarini tozalash
+        val withoutNumbers = replaceUzbekNumberWords(rawCommand)
+            .replace(Regex("""\+?\d+(?:lik|li|ga|ka|qa|ni|di|dan)?\b""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""\+?\d[\d\s\-()]*"""), " ")
+
+        var nameRaw = FuzzyMatcher.normalizeInput(withoutNumbers)
+        val removePhrases = listOf(
+            "sahranit qilib ber", "saxranit qilib ber", "soxranit qilib ber", "sahranek qilib ber",
+            "sahranit qil", "saxranit qil", "soxranit qil", "sahranek qil", "сохранить qil",
+            "saqlab qo'y", "saqlab qoy", "saqlab ber", "yozib qo'y", "yozib qoy", "qo'shib qo'y", "qosh",
+            "kontaktimga", "kantaktimga", "kontaktlarga", "kantaktlarga", "kontaktga", "kantaktga",
+            "kontaktni", "kantaktni", "kontaktini", "yangi kontakt",
+            "raqamini", "raqamni", "raqamdi", "raqami", "nomerini", "nomerni", "nomerdi", "nomeri",
+            "deb saqla", "qilib saqla", "sifatida saqla", "qilib ber", "kiritib qo'y", "kirit",
+            "sahranit", "saxranit", "soxranit", "sahranek", "saxranek", "soxranek", "сохранить", "сохранит",
+            "saqla", "jarvis", "iroda", "shepim"
+        )
+        for (p in removePhrases) {
+            nameRaw = nameRaw.replace(p, " ")
+        }
+        val stopWords = setOf(
+            "deb", "qilib", "qil", "ber", "kontakt", "kantakt", "raqam", "nomer",
+            "bu", "shu", "ni", "ga", "ka", "qa", "lik", "li", "mening", "meni", "iltimos", "telefon", "tel"
+        )
         val contactName = nameRaw
             .split(Regex("""\s+"""))
-            .filter { it.length >= 2 }
+            .map { it.trim() }
+            .filter { tk ->
+                tk.length >= 2 &&
+                    tk !in stopWords &&
+                    !FuzzyMatcher.isSimilar(tk, "sahranit") &&
+                    !FuzzyMatcher.isSimilar(tk, "kontakt") &&
+                    !FuzzyMatcher.isSimilar(tk, "saqla")
+            }
             .joinToString(" ") { it.replaceFirstChar { c -> c.uppercaseChar() } }
             .trim()
 
         if (contactName.isBlank()) {
-            return Pair("SAVE_NO_NAME", "Shepim, raqamni qanday ism bilan saqlashni ham ayting. Masalan: 90 123 45 67 ni Azizbek deb saqla.")
+            return Pair("SAVE_NO_NAME", "Shepim, raqamni qanday ism bilan saqlashni ham ayting. Masalan: 90 123 45 67 ni Murod deb saqla.")
         }
 
         val pretty = prettyPhone(phone)

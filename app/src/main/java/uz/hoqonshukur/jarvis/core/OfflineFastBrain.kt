@@ -21,14 +21,23 @@ class OfflineFastBrain(private val context: Context) {
         if (candidates.isEmpty()) {
             return Pair("", process(""))
         }
+        val retryableTags = setOf("PHONE_INCOMPLETE", "SAVE_NO_PHONE", "CONTACT_NOT_FOUND", "APP_NOT_FOUND")
         val firstRes = process(candidates.first())
-        if (firstRes.handled) return Pair(candidates.first(), firstRes)
+        if (firstRes.handled && firstRes.actionTag !in retryableTags) {
+            return Pair(candidates.first(), firstRes)
+        }
 
+        var fallback: Pair<String, BrainResult> = Pair(candidates.first(), firstRes)
         for (alt in candidates.drop(1)) {
             val altRes = process(alt)
-            if (altRes.handled) return Pair(alt, altRes)
+            if (altRes.handled && altRes.actionTag !in retryableTags) {
+                return Pair(alt, altRes)
+            }
+            if (altRes.handled && !fallback.second.handled) {
+                fallback = Pair(alt, altRes)
+            }
         }
-        return Pair(candidates.first(), firstRes)
+        return fallback
     }
 
     fun process(rawInput: String): BrainResult {
@@ -92,8 +101,15 @@ class OfflineFastBrain(private val context: Context) {
         }
 
         // 3.5. Ovozli aloqa: Kontakt saqlash, SMS, Diktovka, Raqam qidirish, Qo'ng'iroq
-        val isSaveContact = (text.contains("saqla") || text.contains("yozib qo'y") || text.contains("yozib qoy") || text.contains("yangi kontakt")) &&
-            (text.contains("kontakt") || text.contains("raqam") || text.contains("nomer") || text.contains("deb") || comm.extractPhoneFromText(rawInput) != null)
+        val hasSaveVerb = text.contains("saqla") || text.contains("sahran") || text.contains("saxran") || text.contains("soxran") ||
+            text.contains("сохран") || text.contains("yozib qo'y") || text.contains("yozib qoy") || text.contains("yangi kontakt") ||
+            text.contains("qo'sh") || text.contains("qosh") || text.contains("kirit") ||
+            FuzzyMatcher.matchesAnyWord(text, listOf("sahranit", "saqla", "saxranit", "soxranit"))
+        val hasSaveContext = text.contains("kontakt") || text.contains("kantakt") || text.contains("raqam") ||
+            text.contains("nomer") || text.contains("deb") || comm.parsePhoneFromText(rawInput) != PhoneParseResult.None
+        val isSaveContact = (hasSaveVerb && hasSaveContext) ||
+            ((text.contains("kontaktimga") || text.contains("kantaktimga") || text.contains("kontaktga")) &&
+                (comm.parsePhoneFromText(rawInput) != PhoneParseResult.None || text.contains("deb")))
         if (isSaveContact) {
             val (tag, reply) = comm.saveContact(rawInput)
             return done(tag, reply, true)
@@ -113,8 +129,11 @@ class OfflineFastBrain(private val context: Context) {
             return done(tag, reply, true)
         }
 
-        val isContactLookup = (text.contains("raqami") || text.contains("raqamini") || text.contains("nomeri") || text.contains("nomerini")) &&
-            (text.contains("nima") || text.contains("ayt") || text.contains("top") || text.contains("qaysi") || text.contains("ber"))
+        val hasPhoneInSpeech = comm.parsePhoneFromText(rawInput) != PhoneParseResult.None
+        val isContactLookup = !hasPhoneInSpeech &&
+            (text.contains("raqami") || text.contains("raqamini") || text.contains("nomeri") || text.contains("nomerini")) &&
+            (text.contains("nima") || text.contains("ayt") || text.contains("top") || text.contains("qaysi") ||
+                text.contains("raqamini ber") || text.contains("nomerini ber"))
         if (isContactLookup) {
             val (tag, reply) = comm.lookupContact(rawInput)
             return done(tag, reply, true)

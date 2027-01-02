@@ -78,7 +78,7 @@ class JarvisHudService : Service() {
         )
 
         val notification: Notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("J.A.R.V.I.S. v1.6 faol (Muallif: Hoqon Shukur)")
+            .setContentTitle("J.A.R.V.I.S. v1.6.1 faol (Muallif: Hoqon Shukur)")
             .setContentText("Reaktorni qisqa bosing va ovozli buyruq bering, shepim.")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(openIntent)

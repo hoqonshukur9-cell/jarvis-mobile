@@ -17,6 +17,7 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 class VoiceEngine(private val context: Context) {
@@ -30,6 +31,7 @@ class VoiceEngine(private val context: Context) {
     private val edgeTts = EdgeTtsClient(context.applicationContext)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val speakSeq = AtomicLong(0L)
+    private val listenSeq = AtomicLong(0L)
 
     init {
         tts = TextToSpeech(context.applicationContext) { status ->
@@ -198,6 +200,16 @@ class VoiceEngine(private val context: Context) {
         stopAudioOnly()
     }
 
+    private fun cleanupRecognizer() {
+        try {
+            recognizer?.setRecognitionListener(null)
+            recognizer?.cancel()
+            recognizer?.destroy()
+        } catch (_: Exception) {
+        }
+        recognizer = null
+    }
+
     fun startListening(
         onStart: () -> Unit,
         onResult: (List<String>) -> Unit,
@@ -208,17 +220,25 @@ class VoiceEngine(private val context: Context) {
             return
         }
 
+        val sessionId = listenSeq.incrementAndGet()
+        val delivered = AtomicBoolean(false)
+
         stopSpeaking()
-        recognizer?.destroy()
-        recognizer = SpeechRecognizer.createSpeechRecognizer(context)
-        recognizer?.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) = onStart()
+        cleanupRecognizer()
+        val rec = SpeechRecognizer.createSpeechRecognizer(context)
+        recognizer = rec
+        rec.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                if (listenSeq.get() == sessionId && !delivered.get()) onStart()
+            }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
 
             override fun onError(error: Int) {
+                if (listenSeq.get() != sessionId || !delivered.compareAndSet(false, true)) return
+                mainHandler.post { cleanupRecognizer() }
                 val msg = when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH -> "Ovoz aniq eshitilmadi, qayta ayting."
                     SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Hech narsa aytilmadi."
@@ -232,6 +252,9 @@ class VoiceEngine(private val context: Context) {
             }
 
             override fun onResults(results: Bundle?) {
+                // Samsung One UI da dublikat ghost ("dim"/"ildi") callbacklarni bloklash
+                if (listenSeq.get() != sessionId || !delivered.compareAndSet(false, true)) return
+                mainHandler.post { cleanupRecognizer() }
                 val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.map { it.trim() }
                     ?.filter { it.isNotEmpty() }
@@ -252,11 +275,11 @@ class VoiceEngine(private val context: Context) {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "uz-UZ")
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "uz-UZ")
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 800L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1700L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1000L)
         }
-        recognizer?.startListening(intent)
+        rec.startListening(intent)
     }
 
     fun destroy() {
