@@ -240,6 +240,29 @@ class MessengerController(
         }
     }
 
+    // "Telegramdan Boburjon G'aniyevni top / och" -> chatni topib ochadi va oxirgi xabarlarni o'qiydi
+    fun handleOpenAndReadPerson(rawCommand: String): Pair<String, String> {
+        var target = rawCommand.trim()
+            .replace(Regex("""^(?:jarvis|iroda)?\s*(?:telegram\w*|teligram\w*|tg\w*)?\s*(?:kirib|ochib)?\s*""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\b(?:topib ber|topib|top|ochib ber|ochib|och|kirib|kir|ko'rsat|korsat|chatini|chatni|deganini|deganiga|degani|degan|odamni)\b""", RegexOption.IGNORE_CASE), " ")
+            .trim()
+        target = cleanTargetName(target)
+        if (target.isBlank()) {
+            return Pair("TG_FIND_NO_NAME", "Shepim, Telegramda kimni topishni ayting.")
+        }
+        val acc = JarvisAccessibilityService.instance
+            ?: return Pair("NEED_ACCESSIBILITY", "Shepim, buning uchun Maxsus imkoniyatlar ruxsatini yoqing.")
+        val matchedContact = comm.findContact(target)
+        val variants = linkedSetOf<String>().apply {
+            addAll(buildSearchVariants(target))
+            matchedContact?.name?.let { addAll(buildSearchVariants(it)) }
+        }.toList()
+        acc.openAndReadTelegramChat(variants) { summary ->
+            JarvisAsyncSpeaker.speak(summary, "TG CHAT")
+        }
+        return Pair("TG_FIND_CHAT($target)", "Xo'p shepim, Telegramda $target ni topyapman.")
+    }
+
     // Faqat Shaxsiy bo'limiga kirish (TG_OPEN_PERSONAL)
     fun handleOpenPersonalTab(): Pair<String, String> {
         val acc = JarvisAccessibilityService.instance

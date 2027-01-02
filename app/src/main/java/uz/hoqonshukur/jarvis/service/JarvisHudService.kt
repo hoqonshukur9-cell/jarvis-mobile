@@ -15,6 +15,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import uz.hoqonshukur.jarvis.MainActivity
@@ -35,6 +36,10 @@ class JarvisHudService : Service() {
 
         fun syncMode(isIroda: Boolean) {
             activeInstance?.updateReactorMode(isIroda)
+        }
+
+        fun setOverlayVisible(visible: Boolean) {
+            activeInstance?.updateOverlayVisibility(visible)
         }
     }
 
@@ -59,6 +64,14 @@ class JarvisHudService : Service() {
         showFloatingReactor()
     }
 
+    private fun updateOverlayVisibility(visible: Boolean) {
+        mainHandler.post {
+            if (::reactorView.isInitialized) {
+                reactorView.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+            }
+        }
+    }
+
     private fun updateReactorMode(isIroda: Boolean) {
         mainHandler.post {
             if (::reactorView.isInitialized) {
@@ -80,7 +93,7 @@ class JarvisHudService : Service() {
         )
 
         val notification: Notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("J.A.R.V.I.S. v1.7.3 faol (Muallif: Hoqon Shukur)")
+            .setContentTitle("J.A.R.V.I.S. v1.7.4 faol (Muallif: Hoqon Shukur)")
             .setContentText("Reaktorni qisqa bosing va ovozli buyruq bering, shepim.")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(openIntent)

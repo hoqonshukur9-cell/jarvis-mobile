@@ -110,6 +110,8 @@ class OfflineFastBrain(private val context: Context) {
             "guruppa" to "guruh",
             "gruppa" to "guruh",
             "gurux" to "guruh",
+            "telegramm" to "telegram",
+            "telegramim" to "telegram",
             "teligram" to "telegram",
             "telegrom" to "telegram",
             "tiligram" to "telegram",
@@ -250,7 +252,7 @@ class OfflineFastBrain(private val context: Context) {
             text.contains("yozdi") || text.contains("jo'natgan") || text.contains("jonatgan") ||
             text.contains("gap") || text.contains("yangilik")
         val hasOpenNav = text.contains("kir") || text.contains("och") || text.contains("o't") || text.contains("ot") ||
-            text.contains("ko'rsat") || text.contains("korsat")
+            text.contains("ko'rsat") || text.contains("korsat") || text.contains("top")
         val isWriteToTarget = Regex("""\bdeb\s+(?:telegram\s+|vatsap\s+|xabar\s+|sms\s+)?(?:yozvor|yozib|yoz|yubor|jo'nat|jonat|tashla)\b""").containsMatchIn(text)
 
         // 1. Shaxsiy (Lichka): O'qib berish (TG_READ_PERSONAL) yoki faqat kirish (TG_OPEN_PERSONAL)
@@ -295,6 +297,15 @@ class OfflineFastBrain(private val context: Context) {
             text.contains("jo'nat") || text.contains("jonat") || text.contains("tashla")
         if (text.contains("telegram") && hasWriteVerb) {
             val (tag, reply) = messenger.handleTelegramSendCommand(effectiveInput)
+            return done(tag, reply, true)
+        }
+
+        // "Telegramdan Boburjon G'aniyevni top" yoki Telegram ochiq paytda "Boburjon G'aniyevni top"
+        val isTgFindPerson = ((text.contains("telegram") && text.contains("top")) ||
+            (JarvisAccessibilityService.isTelegramForeground() && text.contains("top") && !text.contains("raqam"))) &&
+            !text.contains("guruh") && !text.contains("shaxsiy") && !hasWriteVerb
+        if (isTgFindPerson) {
+            val (tag, reply) = messenger.handleOpenAndReadPerson(effectiveInput)
             return done(tag, reply, true)
         }
 
