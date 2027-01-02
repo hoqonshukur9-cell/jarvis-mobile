@@ -103,6 +103,22 @@ class OfflineFastBrain(private val context: Context) {
             if (s.contains(from)) s = s.replace(from, to)
         }
 
+        // O'zak darajasidagi sinonimlar (barcha qo'shimchalar bilan: shahsiyimni, lichkamni, guruppalarimga, guruxda...)
+        val stemFixes = listOf(
+            "shahsiy" to "shaxsiy",
+            "lichka" to "shaxsiy",
+            "guruppa" to "guruh",
+            "gruppa" to "guruh",
+            "gurux" to "guruh",
+            "teligram" to "telegram",
+            "telegrom" to "telegram",
+            "tiligram" to "telegram",
+            "телеграм" to "telegram"
+        )
+        for ((from, to) in stemFixes) {
+            if (s.contains(from)) s = s.replace(from, to)
+        }
+
         val wordFixes = mapOf(
             "telifon" to "telefon", "tilifon" to "telefon", "telfon" to "telefon",
             "kantakt" to "kontakt", "kantaktlarimga" to "kontaktlarimga", "kantaktimga" to "kontaktimga",
@@ -112,16 +128,9 @@ class OfflineFastBrain(private val context: Context) {
             "teligram" to "telegram", "telegrom" to "telegram", "tiligram" to "telegram", "телеграм" to "telegram",
             "teligramga" to "telegramga", "teligramdan" to "telegramdan", "teligramda" to "telegramda",
             "vatsapp" to "vatsap", "ватсап" to "vatsap", "watsap" to "vatsap", "whatsapp" to "vatsap",
-            "shahsiyimga" to "shaxsiyimga", "shahsiyga" to "shaxsiyga", "shahsiyimda" to "shaxsiyimda",
-            "shahsiymga" to "shaxsiyimga", "shahsiy" to "shaxsiy", "shaxsiyimni" to "shaxsiy",
-            "lichkamga" to "shaxsiyimga", "lichkaga" to "shaxsiyga", "lichkamda" to "shaxsiyimda",
-            "lichkani" to "shaxsiy", "lichkalar" to "shaxsiy", "lichka" to "shaxsiy",
-            "guruppalarimga" to "guruhlarimga", "guruppalarga" to "guruhlarga", "guruppalarimda" to "guruhlarimda",
-            "guruppamga" to "guruhimga", "guruppamda" to "guruhimda", "guruppaga" to "guruhiga", "guruppada" to "guruhida", "guruppa" to "guruh",
-            "gruppalarimga" to "guruhlarimga", "gruppalarga" to "guruhlarga", "gruppamga" to "guruhimga",
+            "shahsiyimga" to "shaxsiyimga", "shahsiy" to "shaxsiy", "lichkamga" to "shaxsiyimga", "lichka" to "shaxsiy",
+            "guruppaga" to "guruhiga", "guruppada" to "guruhida", "guruppa" to "guruh",
             "gruppaga" to "guruhiga", "gruppada" to "guruhida", "gruppa" to "guruh",
-            "guruxlarimga" to "guruhlarimga", "guruxlarga" to "guruhlarga", "guruximga" to "guruhimga",
-            "guruximda" to "guruhimda", "guruxga" to "guruhga", "guruxda" to "guruhda", "gurux" to "guruh",
             "yutub" to "youtube", "yutubda" to "youtubeda", "yutubdan" to "youtubedan", "ютуб" to "youtube",
             "instagrom" to "instagram", "инстаграм" to "instagram", "rils" to "reels", "shorts" to "reels",
             "qoshiq" to "qo'shiq", "qoshigini" to "qo'shig'ini", "ashula" to "qo'shiq", "muzika" to "qo'shiq",
@@ -238,32 +247,43 @@ class OfflineFastBrain(private val context: Context) {
 
         val hasReadQuestion = text.contains("kim") || text.contains("nima") || text.contains("o'qi") || text.contains("oqi") ||
             text.contains("ayt") || text.contains("keldi") || text.contains("yozibdi") || text.contains("yozgan") ||
-            text.contains("jo'natgan") || text.contains("jonatgan") || text.contains("gap")
+            text.contains("yozdi") || text.contains("jo'natgan") || text.contains("jonatgan") ||
+            text.contains("gap") || text.contains("yangilik")
         val hasOpenNav = text.contains("kir") || text.contains("och") || text.contains("o't") || text.contains("ot") ||
             text.contains("ko'rsat") || text.contains("korsat")
+        val isWriteToTarget = Regex("""\bdeb\s+(?:telegram\s+|vatsap\s+|xabar\s+|sms\s+)?(?:yozvor|yozib|yoz|yubor|jo'nat|jonat|tashla)\b""").containsMatchIn(text)
 
-        // Shaxsiy / Lichka: xabarlarni o'qish YOKI to'g'ridan-to'g'ri Shaxsiy bo'limiga kirish
+        // 1. Shaxsiy (Lichka): O'qib berish (TG_READ_PERSONAL) yoki faqat kirish (TG_OPEN_PERSONAL)
         val isReadPersonal = (text.contains("shaxsiy") || text.contains("menga kim") || text.contains("kimlar yoz") || text.contains("oxirgi xabar")) &&
             (hasReadQuestion || text.contains("xabar")) &&
-            !text.contains("guruh")
+            !text.contains("guruh") && !isWriteToTarget
         if (isReadPersonal) {
             val (tag, reply) = messenger.handleReadPersonalMessages(effectiveInput)
             return done(tag, reply, true)
         }
-        if (text.contains("shaxsiy") && hasOpenNav && !text.contains("guruh") && !text.contains("yop")) {
+        if (text.contains("shaxsiy") && hasOpenNav && !text.contains("guruh") && !text.contains("yop") && !isWriteToTarget) {
             val (tag, reply) = messenger.handleOpenPersonalTab()
             return done(tag, reply, true)
         }
 
-        // Guruhlar: aniq guruhni yoki barcha guruhlarni o'qish YOKI Guruhlar bo'limiga kirish
-        val isReadGroup = text.contains("guruh") && (hasReadQuestion || text.contains("xabar"))
-        if (isReadGroup) {
-            val (tag, reply) = messenger.handleReadGroupMessages(effectiveInput)
-            return done(tag, reply, true)
-        }
-        if (text.contains("guruh") && hasOpenNav && !text.contains("yop")) {
-            val (tag, reply) = messenger.handleOpenGroupsTab()
-            return done(tag, reply, true)
+        // 2. Guruhlar: Aniq guruh (TG_READ_SPECIFIC_GROUP), barcha guruhlar (TG_READ_GROUPS) yoki kirish (TG_OPEN_GROUPS)
+        if (text.contains("guruh") && !isWriteToTarget && !(text.contains("yop") && !hasReadQuestion)) {
+            val specificGroup = messenger.extractGroupName(effectiveInput)
+            if (specificGroup.isNotBlank()) {
+                if (hasReadQuestion || text.contains("xabar") || hasOpenNav) {
+                    val (tag, reply) = messenger.handleReadGroupMessages(effectiveInput)
+                    return done(tag, reply, true)
+                }
+            } else {
+                if (hasReadQuestion || text.contains("xabar")) {
+                    val (tag, reply) = messenger.handleReadGroupMessages(effectiveInput)
+                    return done(tag, reply, true)
+                }
+                if (hasOpenNav) {
+                    val (tag, reply) = messenger.handleOpenGroupsTab()
+                    return done(tag, reply, true)
+                }
+            }
         }
 
         if (text.startsWith("yozib jo'nat") || text.startsWith("yozib jonat") || text.startsWith("shu chatga yoz") || text.startsWith("chatga yoz")) {

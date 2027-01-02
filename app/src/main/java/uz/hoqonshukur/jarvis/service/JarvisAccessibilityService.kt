@@ -686,17 +686,95 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     fun readTelegramGroupMessages(groupQueries: List<String>, onDone: (String) -> Unit) {
-        openTelegramChatViaSearch(groupQueries) { ok, labelOrErr ->
-            if (!ok) {
-                onDone(labelOrErr)
-                return@openTelegramChatViaSearch
+        if (!launchTelegram()) {
+            onDone("Shepim, telefonda Telegram ilovasi topilmadi.")
+            return
+        }
+        mainHandler.postDelayed({
+            ensureOnTelegramMainList {
+                // 1-bosqich: Avval Guruhlar bo'limidan topib ko'ramiz
+                val h = resources.displayMetrics.heightPixels
+                val nodes = collectNodes(rootInActiveWindow)
+                val tabKeys = listOf("guruhlar", "guruxlar", "guruh", "группы", "groups")
+                val tab = nodes.firstOrNull { n ->
+                    val t = nodeCombinedText(n).lowercase()
+                    val r = Rect()
+                    n.getBoundsInScreen(r)
+                    n.isVisibleToUser && r.top > h * 0.06f && r.centerY() < h * 0.24f &&
+                        tabKeys.any { t.contains(it) }
+                }
+                if (tab != null) {
+                    clickNodeOrParent(tab)
+                    mainHandler.postDelayed({
+                        findAndOpenGroupInVisibleListOrSearch(groupQueries, onDone)
+                    }, 800)
+                } else {
+                    findAndOpenGroupInVisibleListOrSearch(groupQueries, onDone)
+                }
             }
+        }, 1100)
+    }
+
+    private fun findAndOpenGroupInVisibleListOrSearch(
+        groupQueries: List<String>,
+        onDone: (String) -> Unit
+    ) {
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels
+        val h = dm.heightPixels
+        val density = dm.density
+        val minRowW = (w * 0.58f).toInt()
+        val minRowH = (44 * density).toInt()
+        val maxRowH = (165 * density).toInt()
+
+        val nodes = collectNodes(rootInActiveWindow)
+        val matchedRow = nodes.filter { n ->
+            if (!n.isVisibleToUser || n.isEditable) return@filter false
+            val r = Rect()
+            n.getBoundsInScreen(r)
+            r.width() >= minRowW && r.height() in minRowH..maxRowH &&
+                r.top >= h * 0.16f && r.bottom <= h * 0.87f
+        }.mapNotNull { n ->
+            val desc = n.contentDescription?.toString()?.trim().orEmpty()
+            val txt = n.text?.toString()?.trim().orEmpty()
+            val combined = when {
+                desc.length >= txt.length && desc.length >= 3 -> desc
+                txt.length >= 3 -> txt
+                else -> nodeCombinedText(n)
+            }
+            if (combined.length < 3 || isBlacklistedUiText(combined)) null
+            else Pair(n, combined)
+        }.firstOrNull { (_, combined) ->
+            val rowTitle = combined.split(Regex("""[\n|,]+""")).firstOrNull()?.trim().orEmpty()
+            groupQueries.any { q ->
+                FuzzyMatcher.isNameSimilar(q, rowTitle) || FuzzyMatcher.isNameSimilar(q, combined)
+            }
+        }
+
+        if (matchedRow != null) {
+            val label = matchedRow.second.split(Regex("""[\n|,]+""")).firstOrNull()?.trim()?.take(40)
+                ?: groupQueries.firstOrNull().orEmpty()
+            clickNodeOrParent(matchedRow.first)
             mainHandler.postDelayed({
-                val summary = parseVisibleGroupMessages(labelOrErr)
-                MessengerInbox.lastActiveSender = labelOrErr
+                val summary = parseVisibleGroupMessages(label)
+                MessengerInbox.lastActiveSender = label
                 MessengerInbox.lastActiveApp = "Telegram"
                 onDone(summary)
             }, 950)
+        } else {
+            // 2-bosqich: Guruhlar ro'yxatida ko'rinmasa -> Qidirish (Поиск) orqali topib kiradi
+            startTelegramSearchFlow(groupQueries, 0) { ok, labelOrErr ->
+                if (!ok) {
+                    onDone(labelOrErr)
+                    return@startTelegramSearchFlow
+                }
+                mainHandler.postDelayed({
+                    val summary = parseVisibleGroupMessages(labelOrErr)
+                    MessengerInbox.lastActiveSender = labelOrErr
+                    MessengerInbox.lastActiveApp = "Telegram"
+                    onDone(summary)
+                }, 950)
+            }
         }
     }
 
