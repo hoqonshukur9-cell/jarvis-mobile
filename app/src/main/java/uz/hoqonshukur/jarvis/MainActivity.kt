@@ -16,12 +16,14 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import uz.hoqonshukur.jarvis.core.JarvisAsyncSpeaker
 import uz.hoqonshukur.jarvis.core.JarvisLogBus
 import uz.hoqonshukur.jarvis.core.JarvisPrefs
 import uz.hoqonshukur.jarvis.core.OfflineFastBrain
 import uz.hoqonshukur.jarvis.core.VoiceEngine
 import uz.hoqonshukur.jarvis.service.JarvisAccessibilityService
 import uz.hoqonshukur.jarvis.service.JarvisHudService
+import uz.hoqonshukur.jarvis.service.MessengerInbox
 import uz.hoqonshukur.jarvis.ui.ArcReactorView
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -54,8 +56,10 @@ class MainActivity : AppCompatActivity() {
         JarvisLogBus.listener = { entry ->
             runOnUiThread { appendLog(entry) }
         }
+        JarvisAsyncSpeaker.mainSpeaker = { msg -> runOnUiThread { voiceEngine.speak(msg) } }
+        JarvisAsyncSpeaker.statusUpdater = { msg -> runOnUiThread { statusText.text = msg } }
 
-        appendLog("[TIZIM] J.A.R.V.I.S. Mobile v1.6.3 PRO tayyor.")
+        appendLog("[TIZIM] J.A.R.V.I.S. Mobile v1.7 PRO tayyor.")
         appendLog("[OVOZ] Render Neural TTS: ${prefs.ttsServerUrl} (uyg'otilmoqda...)")
         voiceEngine.prewarmServer(force = true)
     }
@@ -94,7 +98,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
         }
         val subtitle = TextView(this).apply {
-            text = "Muallif: Hoqon Shukur  •  v1.6.3 PRO (Aloqa • SMS • Ovoz)"
+            text = "Muallif: Hoqon Shukur  •  v1.7 PRO (Telegram • YouTube • Aloqa)"
             textSize = 12f
             setTextColor(Color.parseColor("#7AA2C7"))
             gravity = Gravity.CENTER
@@ -154,7 +158,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(10), 0, dp(8))
         }
         val inputBox = EditText(this).apply {
-            hint = "Sinash: 90 123 45 67 ga tel qil / Azizbekka SMS yoz..."
+            hint = "Sinash: telegramdan hamidulloga salom deb yozvor / titanik qo'shig'ini qo'y"
             setHintTextColor(Color.parseColor("#4B6B88"))
             setTextColor(Color.WHITE)
             textSize = 13.5f
@@ -249,9 +253,10 @@ class MainActivity : AppCompatActivity() {
         val commOk = ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+        val notifOk = MessengerInbox.isConnected
         val ttsOk = prefs.ttsServerUrl.isNotBlank()
-        permBadge.text = "Mik:${if (micOk) "✓" else "✗"} • HUD:${if (overlayOk) "✓" else "✗"} • Acc:${if (accOk) "✓" else "✗"} • Tel:${if (commOk) "✓" else "✗"} • Ovoz:${if (ttsOk) "✓" else "✗"}"
-        permBadge.setTextColor(if (micOk && overlayOk && accOk && commOk && ttsOk) Color.parseColor("#22C55E") else Color.parseColor("#FBBF24"))
+        permBadge.text = "Mik:${if (micOk) "✓" else "✗"} • HUD:${if (overlayOk) "✓" else "✗"} • Acc:${if (accOk) "✓" else "✗"} • Tel:${if (commOk) "✓" else "✗"} • Notif:${if (notifOk) "✓" else "✗"} • Ovoz:${if (ttsOk) "✓" else "✗"}"
+        permBadge.setTextColor(if (micOk && overlayOk && accOk && commOk && notifOk && ttsOk) Color.parseColor("#22C55E") else Color.parseColor("#FBBF24"))
         hudBtn.text = if (JarvisHudService.isRunning) "HUD O'chir" else "HUD Yoq"
     }
 
@@ -309,7 +314,8 @@ class MainActivity : AppCompatActivity() {
             "2. Suzuvchi HUD (Boshqa ilovalar ustida)",
             "3. Maxsus imkoniyatlar (Ilovalarni yopish uchun)",
             "4. Sinov buyruqlari ro'yxati",
-            "5. Ovoz serveri manzili (Render URL)"
+            "5. Ovoz serveri manzili (Render URL)",
+            "6. Xabarlarni o'qish ruxsati (Notification Access)"
         )
         AlertDialog.Builder(this)
             .setTitle("J.A.R.V.I.S. Sozlash")
@@ -320,6 +326,7 @@ class MainActivity : AppCompatActivity() {
                     2 -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     3 -> showCommandsHelp()
                     4 -> showTtsServerDialog()
+                    5 -> startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                 }
             }
             .show()
@@ -349,18 +356,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun showCommandsHelp() {
         val help = """
-            • Qo'ng'iroq: 90 123 45 67 ga tel qil / Azizbekka qo'ng'iroq qil
-            • Kontakt saqlash: 90 123 45 67 ni Azizbek deb saqla
-            • Raqam so'rash: Azizbekning raqami nima?
-            • SMS: Azizbekka SMS yoz salom qalaysan (yoki faqat: Azizbekka SMS yoz)
-            • Diktovka: Diktovka salom hammaga (buferga / faol maydonga yozadi)
-            • Ilova ochish/yopish: Telegramdi / Gemini / Hemis och | yop
-            • Fonar: Fanardi och / yop | Internet / Wi-Fi
-            • Zaryad / Soat / Budilnik / Ovoz
-            • Iroda rejimiga o't / Jarvis rejimiga o't
+            • Telegram yozish: Telegramga kirib Hamidulloga ertaga ko'rishamiz deb yozvor
+            • Telegram nik: Telegramda Azizbekni King_07 deb eslab qol
+            • Shaxsiy xabarlar: Shaxsiyimga kimlar yozibdi? -> Unga ... deb yoz
+            • Guruhlar: Ulfatlar guruhiga kimlar nimalar deb yozibdi?
+            • Ovozli xabar: Ovozli xabarni och / eshittir (faqat buyruq bilan!)
+            • WhatsApp: Vatsapdan 93 244 90 92 ga salom yoz
+            • YouTube (matndan): U olis 18 yoshimda edi qo'shig'ini qo'y / Titanik qo'shig'ini qo'y
+            • Media/Reels: To'xtat / Davom et / Keyingisi / Layk bos / Reklamani o'tkaz
+            • Qo'ng'iroq, Kontakt saqlash, SMS, Diktovka, Ilovalar, Fonar, Budilnik
         """.trimIndent()
         AlertDialog.Builder(this)
-            .setTitle("v1.6 PRO Buyruqlar")
+            .setTitle("v1.7 PRO Buyruqlar")
             .setMessage(help)
             .setPositiveButton("Tushunarli", null)
             .show()
@@ -390,6 +397,8 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         JarvisLogBus.listener = null
+        JarvisAsyncSpeaker.mainSpeaker = null
+        JarvisAsyncSpeaker.statusUpdater = null
         voiceEngine.destroy()
     }
 }

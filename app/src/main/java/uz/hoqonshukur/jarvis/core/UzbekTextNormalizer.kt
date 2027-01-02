@@ -107,12 +107,12 @@ object UzbekTextNormalizer {
             .replace("SMS", "es-em-es", ignoreCase = true)
             .replace("HUD", "xud", ignoreCase = true)
 
-        // Telefon raqami formati: +998 90 123 45 67 -> guruhlab o'qish
+        // 1. Telefon raqami formati: +998 90 123 45 67 -> guruhlab o'qish (0 har doim "nol")
         s = Regex("""\+998[\s\-]?\d{2}[\s\-]?\d{3}[\s\-]?\d{2}[\s\-]?\d{2}""").replace(s) { m ->
             readPhoneNumber(m.value)
         }
 
-        // Soat formati: 13:18 -> oʻn uch oʻn sakkiz, 07:05 -> yetti nol besh, 07:00 -> yetti
+        // 2. Soat formati: 13:18 -> oʻn uch oʻn sakkiz, 07:05 -> yetti nol besh, 07:00 -> yetti
         s = Regex("""\b(\d{1,2}):(\d{2})\b""").replace(s) { m ->
             val h = m.groupValues[1].toLongOrNull() ?: 0L
             val min = m.groupValues[2].toLongOrNull() ?: 0L
@@ -124,17 +124,30 @@ object UzbekTextNormalizer {
             }
         }
 
-        // Foiz: 84% -> sakson toʻrt foiz
+        // 3. Foiz: 84% -> sakson toʻrt foiz
         s = Regex("""\b(\d{1,4})\s*%""").replace(s) { m ->
             val n = m.groupValues[1].toLongOrNull() ?: 0L
             "${numberToUzbek(n)} foiz"
         }
 
-        // Qolgan barcha raqamlar
+        // 4. Uzun raqamlar (8..15 xona): hech qachon xom raqam yoki "o" qolmasin
+        s = Regex("""\b\d{8,15}\b""").replace(s) { m ->
+            readPhoneNumber(m.value)
+        }
+
+        // 5. Nol bilan boshlanuvchi raqamlar (05, 00, 060, 007 -> "nol besh", "nol nol", "nol oltmish")
+        s = Regex("""\b(0\d+)\b""").replace(s) { m ->
+            readDigitGroup(m.groupValues[1])
+        }
+
+        // 6. Qolgan barcha sonlar (shu jumladan alohida "0" -> "nol")
         s = Regex("""\b(\d{1,7})\b""").replace(s) { m ->
             val n = m.groupValues[1].toLongOrNull() ?: 0L
             numberToUzbek(n)
         }
+
+        // 7. Har qanday qolib ketgan alohida "0" belgisi -> "nol" (hech qachon "o" bo'lib o'qilmasin)
+        s = s.replace("0", " nol ")
 
         return normalizeUzbekLetters(s).replace(Regex("""\s+"""), " ").trim()
     }

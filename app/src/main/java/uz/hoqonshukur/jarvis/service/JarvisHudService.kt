@@ -18,6 +18,7 @@ import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import uz.hoqonshukur.jarvis.MainActivity
+import uz.hoqonshukur.jarvis.core.JarvisAsyncSpeaker
 import uz.hoqonshukur.jarvis.core.JarvisLogBus
 import uz.hoqonshukur.jarvis.core.JarvisPrefs
 import uz.hoqonshukur.jarvis.core.OfflineFastBrain
@@ -53,6 +54,7 @@ class JarvisHudService : Service() {
         brain = OfflineFastBrain(this)
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
 
+        JarvisAsyncSpeaker.hudSpeaker = { msg -> mainHandler.post { voiceEngine.speak(msg) } }
         startForegroundNotification()
         showFloatingReactor()
     }
@@ -78,7 +80,7 @@ class JarvisHudService : Service() {
         )
 
         val notification: Notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("J.A.R.V.I.S. v1.6.3 faol (Muallif: Hoqon Shukur)")
+            .setContentTitle("J.A.R.V.I.S. v1.7 faol (Muallif: Hoqon Shukur)")
             .setContentText("Reaktorni qisqa bosing va ovozli buyruq bering, shepim.")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(openIntent)
@@ -181,6 +183,7 @@ class JarvisHudService : Service() {
         try {
             windowManager.removeView(reactorView)
         } catch (_: Exception) {}
+        JarvisAsyncSpeaker.hudSpeaker = null
         voiceEngine.destroy()
         JarvisLogBus.post("[HUD] Suzuvchi reaktor to'xtatildi.")
     }

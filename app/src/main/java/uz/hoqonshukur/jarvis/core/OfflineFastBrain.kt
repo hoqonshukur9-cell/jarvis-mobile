@@ -1,6 +1,7 @@
 package uz.hoqonshukur.jarvis.core
 
 import android.content.Context
+import android.view.KeyEvent
 import uz.hoqonshukur.jarvis.service.JarvisAccessibilityService
 
 data class BrainResult(
@@ -16,6 +17,8 @@ class OfflineFastBrain(private val context: Context) {
     private val sys = SystemController(context)
     private val apps = AppController(context)
     private val comm = CommunicationController(context)
+    private val messenger = MessengerController(context, comm)
+    private val media = MediaYoutubeController(context)
 
     fun processBest(candidates: List<String>): Pair<String, BrainResult> {
         if (candidates.isEmpty()) {
@@ -26,14 +29,16 @@ class OfflineFastBrain(private val context: Context) {
             "CONTACT_NOT_FOUND", "APP_NOT_FOUND", "PENDING_AI"
         )
 
-        // Agar faol AwaitSmsBody / AwaitDictation kutayotgan bo'lsa, 1-variantni olamiz (takrorlanmasin)
-        val activePending = CommSessionState.getActive()
-        if (activePending is PendingCommAction.AwaitSmsBody || activePending is PendingCommAction.AwaitDictation) {
+        val activeComm = CommSessionState.getActive()
+        val activeMsg = MessengerSessionState.getActive()
+        if (activeComm is PendingCommAction.AwaitSmsBody ||
+            activeComm is PendingCommAction.AwaitDictation ||
+            activeMsg != null
+        ) {
             val first = candidates.first()
             return Pair(first, process(first))
         }
 
-        // Eng toza 9/12 xonali raqamli variantni oldindan sinash (Google STT 5 ta variant ichidan eng aniqini tanlash)
         val prioritized = candidates.sortedByDescending { cand ->
             when (comm.parsePhoneFromText(cand)) {
                 is PhoneParseResult.Valid -> 2
@@ -63,56 +68,81 @@ class OfflineFastBrain(private val context: Context) {
 
     private fun normalizeSynonyms(raw: String): String {
         var s = FuzzyMatcher.normalizeInput(raw)
-        val replacements = listOf(
-            "telifon" to "telefon",
-            "tilifon" to "telefon",
-            "telfon" to "telefon",
-            "kantakt" to "kontakt",
-            "raqqmini" to "raqamini",
-            "raqqam" to "raqam",
+        val phraseFixes = listOf(
             "es em es" to "sms",
-            "esemes" to "sms",
-            "sabsheniya" to "xabar",
-            "soobsheniye" to "xabar",
-            "сообщение" to "xabar",
-            "messaj" to "sms",
-            "message" to "sms",
-            "fahrenheit" to "sahranit",
-            "farengeyt" to "sahranit",
-            "shahrining" to "sahranit",
-            "sahranat" to "sahranit",
-            "sahranek" to "sahranit",
-            "saxranit" to "sahranit",
-            "soxranit" to "sahranit",
-            "zahranit" to "sahranit",
-            "сохранить" to "sahranit",
-            "сохранит" to "sahranit",
-            "sakla" to "saqla",
-            "gongiroq" to "qongiroq",
-            "qongiro" to "qongiroq",
-            "zvanok" to "zvonok",
-            "pazvani" to "pozvoni",
-            "budelnik" to "budilnik",
-            "budilnek" to "budilnik",
-            "uyg'otkich" to "budilnik",
-            "uygotkich" to "budilnik",
-            "zaryadka" to "zaryad",
-            "zaryat" to "zaryad",
-            "batareka" to "batareya"
+            "s m s" to "sms",
+            "bez zvuk" to "ovozni o'chir",
+            "vay fay" to "wifi",
+            "vay-fay" to "wifi",
+            "wi-fi" to "wifi",
+            "mobil internet" to "internet",
+            "ekranni tozala" to "hamma ilovalarni yop",
+            "uyga qayt" to "bosh ekran",
+            "bosh ekranga" to "bosh ekran",
+            "asosiy ekranga" to "bosh ekran",
+            "olib tashla" to "yop",
+            "o'chirib tashla" to "yop",
+            "ochirib tashla" to "yop",
+            "nusxa ol" to "diktovka",
+            "kopiya qil" to "diktovka",
+            "yozib yubor" to "yozvor",
+            "yozib ber" to "yozvor",
+            "yozib qoy" to "yozvor",
+            "yozib qo'y" to "yozvor",
+            "reklamani o'tkaz" to "skip_ad",
+            "reklamani otkaz" to "skip_ad",
+            "reklamadan o't" to "skip_ad",
+            "reklamani yop" to "skip_ad",
+            "ovozli xabar" to "ovozli_xabar",
+            "ovozli habar" to "ovozli_xabar",
+            "golosovoy" to "ovozli_xabar",
+            "galasavoy" to "ovozli_xabar",
+            "voyce" to "ovozli_xabar"
         )
-        for ((from, to) in replacements) {
-            if (s.contains(from)) {
-                s = s.replace(from, to)
-            }
+        for ((from, to) in phraseFixes) {
+            if (s.contains(from)) s = s.replace(from, to)
         }
-        return s
+
+        val wordFixes = mapOf(
+            "telifon" to "telefon", "tilifon" to "telefon", "telfon" to "telefon",
+            "kantakt" to "kontakt", "kantaktlarimga" to "kontaktlarimga", "kantaktimga" to "kontaktimga",
+            "raqqmini" to "raqamini", "raqqam" to "raqam", "raqamm" to "raqam",
+            "esemes" to "sms", "smsni" to "sms", "sabsheniya" to "xabar", "soobsheniye" to "xabar",
+            "сообщение" to "xabar", "messaj" to "sms", "message" to "sms", "otpravit" to "yubor",
+            "teligram" to "telegram", "telegrom" to "telegram", "tiligram" to "telegram", "телеграм" to "telegram",
+            "teligramga" to "telegramga", "teligramdan" to "telegramdan", "teligramda" to "telegramda",
+            "vatsapp" to "vatsap", "ватсап" to "vatsap", "watsap" to "vatsap", "whatsapp" to "vatsap",
+            "shahsiyimga" to "shaxsiyimga", "shahsiy" to "shaxsiy", "lichkamga" to "shaxsiyimga", "lichka" to "shaxsiy",
+            "guruppaga" to "guruhiga", "guruppada" to "guruhida", "guruppa" to "guruh",
+            "gruppaga" to "guruhiga", "gruppada" to "guruhida", "gruppa" to "guruh",
+            "yutub" to "youtube", "yutubda" to "youtubeda", "yutubdan" to "youtubedan", "ютуб" to "youtube",
+            "instagrom" to "instagram", "инстаграм" to "instagram", "rils" to "reels", "shorts" to "reels",
+            "qoshiq" to "qo'shiq", "qoshigini" to "qo'shig'ini", "ashula" to "qo'shiq", "muzika" to "qo'shiq",
+            "fahrenheit" to "sahranit", "farengeyt" to "sahranit", "shahrining" to "sahranit",
+            "sahranat" to "sahranit", "sahranek" to "sahranit", "saxranit" to "sahranit",
+            "saxranat" to "sahranit", "soxranit" to "sahranit", "zahranit" to "sahranit",
+            "zapisat" to "sahranit", "сохранить" to "sahranit", "сохранит" to "sahranit",
+            "sakla" to "saqla", "saqlab" to "saqla",
+            "gongiroq" to "qongiroq", "qongiro" to "qongiroq", "zvanok" to "zvonok",
+            "pazvani" to "pozvoni", "naberi" to "telefon qil",
+            "budelnik" to "budilnik", "budilnek" to "budilnik", "uyg'otkich" to "budilnik", "uygotkich" to "budilnik",
+            "zaryadka" to "zaryad", "zaryat" to "zaryad", "batareka" to "batareya", "batareyka" to "batareya",
+            "intirnet" to "internet", "tarmoq" to "internet", "vayfay" to "wifi",
+            "vremya" to "vaqt", "vspishka" to "fonar", "lampochka" to "fonar", "fanar" to "fonar", "panar" to "fonar",
+            "zvuk" to "ovoz", "tovush" to "ovoz", "sado" to "ovoz", "ovozsiz" to "ovoz o'chir",
+            "otkroy" to "och", "zapusti" to "och", "zakroy" to "yop", "bekit" to "yop",
+            "domoy" to "bosh ekran", "nazad" to "orqaga", "ortga" to "orqaga",
+            "diktatsiya" to "diktovka", "diktov" to "diktovka", "diktat" to "diktovka",
+            "pauza" to "to'xtat"
+        )
+        val tokens = s.split(" ").map { tk -> wordFixes[tk] ?: tk }
+        return tokens.joinToString(" ").replace(Regex("""\s+"""), " ").trim()
     }
 
     fun process(rawInput: String): BrainResult {
         val t0 = System.currentTimeMillis()
         var effectiveInput = rawInput.trim()
 
-        // 0.0. Agar oldingi gapda raqam chala qolgan bo'lsa (ContinuePhone), yangi davomini qo'shib birlashtirish!
         val activePending = CommSessionState.getActive()
         if (activePending is PendingCommAction.ContinuePhone) {
             val normCheck = normalizeSynonyms(effectiveInput)
@@ -125,7 +155,6 @@ class OfflineFastBrain(private val context: Context) {
                 CommSessionState.clear()
                 effectiveInput = "${activePending.partialDigits} $effectiveInput"
             } else {
-                // Foydalanuvchi boshqa buyruq berdi -> chala raqam holatini tozalaymiz
                 CommSessionState.clear()
             }
         }
@@ -140,12 +169,13 @@ class OfflineFastBrain(private val context: Context) {
             return done("EMPTY", "Eshitmadim shepim, qayta ayting.", false)
         }
 
-        // 0. Faol suhbat holati (2-bosqichli SMS matni / Diktovka)
+        messenger.handlePendingIfAny(effectiveInput)?.let { (tag, reply) ->
+            return done(tag, reply, true)
+        }
         comm.handlePendingIfAny(effectiveInput)?.let { (tag, reply) ->
             return done(tag, reply, true)
         }
 
-        // 1. Shaxsiyat va salomlashuv
         if (text.contains("kim yaratgan") || text.contains("muallif") || text.contains("seni kim") || text.contains("kim yasagan")) {
             val name = prefs.getAssistantName()
             return done("IDENTITY", "Men $name, Hoqon Shukur tomonidan yaratilganman, shepim.")
@@ -158,7 +188,6 @@ class OfflineFastBrain(private val context: Context) {
             return done("GREETING", "Va alaykum assalom shepim! Xizmatingizga tayyorman.")
         }
 
-        // 2. Rejim almashinuvi (Iroda / J.A.R.V.I.S.)
         val modeSwitchWords = listOf("o't", "ot", "yoq", "rejim", "ayol", "erkak", "bo'l", "bol", "qayt", "ovoz")
         if ((FuzzyMatcher.matchesAnyWord(text, listOf("iroda", "eroda", "madina")) &&
                 modeSwitchWords.any { text.contains(it) }) ||
@@ -176,8 +205,7 @@ class OfflineFastBrain(private val context: Context) {
             return done("MODE_JARVIS", "Xo'p bo'ladi shepim, Jarvis rejimi faollashdi.")
         }
 
-        // 3. Fonar / Chiroq
-        val torchTargets = listOf("fonar", "fanar", "panar", "chiroq", "chirog", "svet", "flesh", "flash", "fonarik", "fanarik", "yorug'lik")
+        val torchTargets = listOf("fonar", "fonarik", "fanarik", "chiroq", "chirog", "svet", "flesh", "flash", "yorug'lik")
         if (FuzzyMatcher.matchesAnyWord(text, torchTargets)) {
             val torchOff = listOf("o'chir", "ochir", "yop", "to'xtat", "toxtat", "chiqib ket", "o'ch")
             val isOff = torchOff.any { text.contains(it) }
@@ -188,25 +216,130 @@ class OfflineFastBrain(private val context: Context) {
             }
         }
 
-        // 3.5. Ovozli aloqa: SMS, Kontakt saqlash, Diktovka, Raqam qidirish, Qo'ng'iroq
+        // 3.2. MESSENJERLAR (TELEGRAM PRO / WHATSAPP / INBOX)
+        if (text.contains("ovozli_xabar") &&
+            (text.contains("och") || text.contains("eshit") || text.contains("qo'y") || text.contains("qoy") || text.contains("play"))
+        ) {
+            val (tag, reply) = messenger.handlePlayVoiceMessage()
+            return done(tag, reply, true)
+        }
+
+        if (text.contains("eslab qol") && (text.contains("telegram") || text.contains("nik") || text.contains("deb"))) {
+            val (tag, reply) = messenger.saveTelegramAliasCommand(effectiveInput)
+            return done(tag, reply, true)
+        }
+
+        val isReadPersonal = (text.contains("shaxsiy") || text.contains("menga kim") || text.contains("kimlar yoz") || text.contains("oxirgi xabar")) &&
+            (text.contains("yoz") || text.contains("o'qi") || text.contains("oqi") || text.contains("ayt") || text.contains("keldi") || text.contains("xabar")) &&
+            !text.contains("guruh")
+        if (isReadPersonal) {
+            val (tag, reply) = messenger.handleReadPersonalMessages(effectiveInput)
+            return done(tag, reply, true)
+        }
+
+        val isReadGroup = text.contains("guruh") &&
+            (text.contains("kim") || text.contains("nima") || text.contains("o'qi") || text.contains("oqi") || text.contains("ayt") || text.contains("yozibdi"))
+        if (isReadGroup) {
+            val (tag, reply) = messenger.handleReadGroupMessages(effectiveInput)
+            return done(tag, reply, true)
+        }
+
+        if (text.startsWith("yozib jo'nat") || text.startsWith("yozib jonat") || text.startsWith("shu chatga yoz") || text.startsWith("chatga yoz")) {
+            val (tag, reply) = messenger.handleSendInCurrentChat(effectiveInput)
+            return done(tag, reply, true)
+        }
+
+        val hasWriteVerb = text.contains("yozvor") || text.contains("yoz") || text.contains("yubor") ||
+            text.contains("jo'nat") || text.contains("jonat") || text.contains("tashla")
+        if (text.contains("telegram") && hasWriteVerb) {
+            val (tag, reply) = messenger.handleTelegramSendCommand(effectiveInput)
+            return done(tag, reply, true)
+        }
+
+        if (text.contains("vatsap") && hasWriteVerb) {
+            val (tag, reply) = messenger.handleWhatsAppSendCommand(effectiveInput)
+            return done(tag, reply, true)
+        }
+
+        val isReplyCmd = (text.contains("javob yoz") || text.contains("javob yozvor") || text.contains("javob qaytar") ||
+            ((text.startsWith("unga ") || text.startsWith("shunga ") || text.startsWith("ularga ")) && hasWriteVerb)) &&
+            !text.contains("sms")
+        if (isReplyCmd) {
+            val (tag, reply) = messenger.handleQuickReply(effectiveInput)
+            return done(tag, reply, true)
+        }
+
+        // 3.3. YOUTUBE / QO'SHIQ MATNI / REELS / INSTAGRAM
+        if (text.contains("skip_ad")) {
+            val (tag, reply) = media.skipYoutubeAd()
+            return done(tag, reply, true)
+        }
+        if (text.contains("layk") || text.contains("like")) {
+            val (tag, reply) = media.likeCurrentPost()
+            return done(tag, reply, true)
+        }
+        if ((text.contains("reels") || text.contains("keyingisi") || text.contains("pastga sur")) &&
+            (text.contains("keyingi") || text.contains("pastga") || text.contains("o'tkaz") || text.contains("otkaz"))
+        ) {
+            val (tag, reply) = media.swipeShort(next = true)
+            return done(tag, reply, true)
+        }
+        if ((text.contains("reels") || text.contains("oldingisi") || text.contains("tepaga sur")) &&
+            (text.contains("oldingi") || text.contains("tepaga"))
+        ) {
+            val (tag, reply) = media.swipeShort(next = false)
+            return done(tag, reply, true)
+        }
+        if (text == "to'xtat" || text == "toxtat" || text == "videoni to'xtat" || text == "qo'shiqni to'xtat") {
+            val (tag, reply) = media.dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE, "To'xtatildi, shepim.")
+            return done(tag, reply, true)
+        }
+        if (text == "davom et" || text == "davom ettir" || text == "play") {
+            val (tag, reply) = media.dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY, "Davom ettirilmoqda, shepim.")
+            return done(tag, reply, true)
+        }
+        if (text.contains("keyingi video") || text.contains("keyingi qo'shiq")) {
+            val (tag, reply) = media.dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT, "Keyingisiga o'tildi, shepim.")
+            return done(tag, reply, true)
+        }
+        if (text.contains("oldingi video") || text.contains("oldingi qo'shiq")) {
+            val (tag, reply) = media.dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS, "Oldingisiga qaytildi, shepim.")
+            return done(tag, reply, true)
+        }
+
+        if ((text.contains("instagramda") || text.contains("instagramdan")) &&
+            (text.contains("och") || text.contains("kir") || text.contains("profil"))
+        ) {
+            val (tag, reply) = media.openInstagramProfile(effectiveInput)
+            return done(tag, reply, true)
+        }
+
+        val isYtPlay = (
+            text.contains("qo'shiq") || text.contains("qo'shig'ini") || text.contains("klip") ||
+                ((text.contains("youtube") || text.contains("video")) &&
+                    (text.contains("qo'y") || text.contains("qoy") || text.contains("qidir") || text.contains("top") || text.contains("eshit")))
+            ) && !text.contains("yop")
+        if (isYtPlay) {
+            val (tag, reply) = media.playYoutubeSongOrVideo(effectiveInput)
+            return done(tag, reply, true)
+        }
+
+        // 3.5. TELEFON ALOQASI: SMS / KONTAKT / QO'NG'IROQ
         val parsedPhone = comm.parsePhoneFromText(effectiveInput)
         val hasAnyPhone = parsedPhone != PhoneParseResult.None
 
-        // SMS (eng birinchi tekshiriladi, chunki "salom deb sms yoz" da ham "deb" so'zi bor!)
         val isSmsSend = (text.contains("sms") || text.contains("смс") || text.contains("xabar") || text.contains("habar")) &&
-            (text.contains("yoz") || text.contains("yubor") || text.contains("jo'nat") || text.contains("jonat") || text.contains("tashla") || text.contains("chiqar"))
+            (text.contains("yoz") || text.contains("yozvor") || text.contains("yubor") || text.contains("jo'nat") || text.contains("jonat") || text.contains("tashla") || text.contains("chiqar"))
         if (isSmsSend) {
             val (tag, reply) = comm.startSmsCommand(effectiveInput)
             return done(tag, reply, true)
         }
 
-        // Kontakt saqlash: har qanday "saqla/sahranit" fe'li YOKI "kontakt... + deb/raqam" tuzilmasi
         val isCallOrLookupExplicit = text.contains("telefon qil") || text.contains("tel qil") ||
             text.contains("qo'ng'iroq") || text.contains("qongiroq") || text.contains("zvonok") || text.contains("pozvoni") ||
             text.contains("raqami nima") || text.contains("nomeri nima") || text.contains("raqamini ayt") || text.contains("nomerini ayt")
         val hasSaveVerb = text.contains("saqla") || text.contains("sahranit") ||
-            text.contains("yozib qo'y") || text.contains("yozib qoy") || text.contains("yangi kontakt") ||
-            text.contains("qo'sh") || text.contains("qosh") || text.contains("kirit") ||
+            text.contains("yangi kontakt") || text.contains("qo'sh") || text.contains("qosh") || text.contains("kirit") ||
             FuzzyMatcher.matchesAnyWord(text, listOf("sahranit", "saqla"))
         val hasContactWord = text.contains("kontakt")
         val hasSaveContext = hasContactWord || text.contains("raqam") || text.contains("nomer") || text.contains("deb") || hasAnyPhone
@@ -220,15 +353,13 @@ class OfflineFastBrain(private val context: Context) {
             return done(tag, reply, true)
         }
 
-        // Diktovka
-        val isDictation = text.startsWith("diktovka") || text.contains("diktovka") || text.contains("diktatsiya") ||
-            text.contains("diktov") || text.startsWith("matn yoz") || text.startsWith("yozib ol") || text.contains("buferga ol")
+        val isDictation = text.startsWith("diktovka") || text.contains("diktovka") ||
+            text.startsWith("matn yoz") || text.startsWith("yozib ol") || text.contains("buferga ol")
         if (isDictation) {
             val (tag, reply) = comm.handleDictationCommand(effectiveInput)
             return done(tag, reply, true)
         }
 
-        // Kontakt raqamini so'rash
         val isContactLookup = !hasAnyPhone &&
             (text.contains("raqami") || text.contains("raqamini") || text.contains("nomeri") || text.contains("nomerini")) &&
             (text.contains("nima") || text.contains("ayt") || text.contains("top") || text.contains("qaysi") ||
@@ -238,12 +369,11 @@ class OfflineFastBrain(private val context: Context) {
             return done(tag, reply, true)
         }
 
-        // Qo'ng'iroq qilish
         val isCallCmd = text.contains("qo'ng'iroq") || text.contains("qongiroq") ||
             text.contains("telefon qil") || text.contains("tel qil") || text.contains("zvonok") ||
             text.contains("pozvoni") || text.contains("gudok") || text.contains("chaqir") ||
             text.contains("bog'la") || text.contains("bogla") || text.contains("ulab ber") ||
-            (text.contains("ter") && hasAnyPhone)
+            ((text.contains("ter") || text.contains("qil")) && parsedPhone is PhoneParseResult.Valid)
         val isJustOpenPhoneApp = (text.contains("telefon") || text.contains("qo'ng'iroq") || text.contains("qongiroq")) &&
             (text.contains("och") || text.contains("kir") || text.contains("yop")) &&
             !text.contains("qil") && !hasAnyPhone
@@ -252,31 +382,32 @@ class OfflineFastBrain(private val context: Context) {
             return done(tag, reply, true)
         }
 
-        // 4. Batareya va Soat
         if (FuzzyMatcher.matchesAnyWord(text, listOf("zaryad", "batareya", "quvvat", "quvat", "foiz", "protsent"))) {
             return done("BATTERY", sys.getBatteryStatus())
         }
-        val isTimeQuery = (text.contains("soat") && (text.contains("nech") || text.contains("bo'ldi") || text.contains("boldi") || text.contains("qancha"))) ||
+        val isTimeQuery = (text.contains("soat") && (text.contains("nech") || text.contains("bo'ldi") || text.contains("boldi") || text.contains("qancha") || text.contains("ayt"))) ||
             FuzzyMatcher.matchesAnyWord(text, listOf("vaqt"))
         if (isTimeQuery && !FuzzyMatcher.matchesAnyWord(text, listOf("budilnik"))) {
             return done("TIME", sys.getCurrentTime())
         }
 
-        // 5. Budilnik
         if (FuzzyMatcher.matchesAnyWord(text, listOf("budilnik"))) {
-            val match = Regex("""(\d{1,2})(?:[:.\s](\d{2}))?""").find(text)
+            val alarmText = comm.replaceUzbekNumberWords(text)
+            val match = Regex("""(\d{1,2})(?:[:.\s](\d{2}))?""").find(alarmText)
             if (match != null) {
                 val h = match.groupValues[1].toIntOrNull()?.coerceIn(0, 23) ?: 7
-                val m = match.groupValues[2].toIntOrNull()?.coerceIn(0, 59) ?: 0
+                var m = match.groupValues[2].toIntOrNull()?.coerceIn(0, 59) ?: 0
+                if (m == 0 && (alarmText.contains("yarim") || alarmText.contains("yarm"))) {
+                    m = 30
+                }
                 return done("ALARM($h:$m)", sys.setAlarm(h, m))
             }
             return done("ALARM", "Shepim, budilnikni soat nechaga qo'yishni ayting. Masalan, soat 7 ga budilnik qo'y.")
         }
 
-        // 6. Ovoz boshqaruvi
-        if (FuzzyMatcher.matchesAnyWord(text, listOf("ovoz", "tovush", "zvuk", "sado"))) {
+        if (FuzzyMatcher.matchesAnyWord(text, listOf("ovoz"))) {
             return when {
-                text.contains("ko'tar") || text.contains("kotar") || text.contains("baland") || text.contains("oshir") || text.contains("ko'pay") ->
+                text.contains("ko'tar") || text.contains("kotar") || text.contains("baland") || text.contains("oshir") || text.contains("ko'pay") || text.contains("qo'sh") ->
                     done("VOL_UP", sys.adjustVolume("up"))
                 text.contains("pasayt") || text.contains("kamayt") || text.contains("past") || text.contains("sekin") ->
                     done("VOL_DOWN", sys.adjustVolume("down"))
@@ -286,19 +417,15 @@ class OfflineFastBrain(private val context: Context) {
             }
         }
 
-        // 7. Internet va Wi-Fi
-        if (FuzzyMatcher.matchesAnyWord(text, listOf("internet", "intirnet"))) {
+        if (FuzzyMatcher.matchesAnyWord(text, listOf("internet"))) {
             return done("INTERNET", sys.openInternetPanel())
         }
-        if (text.contains("wi-fi") || text.contains("vay fay") ||
-            FuzzyMatcher.matchesAnyWord(text, listOf("wifi", "vayfay"))
-        ) {
+        if (FuzzyMatcher.matchesAnyWord(text, listOf("wifi"))) {
             return done("WIFI", sys.openWifiPanel())
         }
 
-        // 8. Navigatsiya va Barcha ilovalarni yopish
         val closeAllVerbs = listOf("yop", "o'chir", "ochir", "tozala", "chiq")
-        if ((text.contains("hamma") || text.contains("barcha")) && closeAllVerbs.any { text.contains(it) }) {
+        if ((text.contains("hamma") || text.contains("barcha") || text.contains("vse")) && closeAllVerbs.any { text.contains(it) }) {
             val acc = JarvisAccessibilityService.instance
                 ?: return done("NEED_ACCESSIBILITY", "Shepim, ilovalarni yopish uchun Ruxsatlar bo'limidan Maxsus imkoniyatlarni yoqing.")
             acc.closeAllApps()
@@ -312,15 +439,14 @@ class OfflineFastBrain(private val context: Context) {
             return done("HOME", "Bosh ekranga chiqildi, shepim.")
         }
 
-        if (FuzzyMatcher.matchesAnyWord(text, listOf("orqaga", "ortga"))) {
+        if (FuzzyMatcher.matchesAnyWord(text, listOf("orqaga"))) {
             val acc = JarvisAccessibilityService.instance
                 ?: return done("NEED_ACCESSIBILITY", "Shepim, buning uchun Maxsus imkoniyatlar ruxsatini yoqing.")
             acc.goBack()
             return done("BACK", "Orqaga qaytildi, shepim.")
         }
 
-        // 9. Ilovalarni YOPISH
-        val closeTriggers = listOf("yop", "o'chir", "ochir", "chiqib ket", "chiqib", "chiq", "to'xtat", "toxtat", "bekit")
+        val closeTriggers = listOf("yop", "o'chir", "ochir", "chiqib ket", "chiqib", "chiq", "to'xtat", "toxtat")
         if (closeTriggers.any { text.contains(it) }) {
             val acc = JarvisAccessibilityService.instance
                 ?: return done("NEED_ACCESSIBILITY", "Shepim, ilovalarni yopish uchun Ruxsatlar bo'limidan Maxsus imkoniyatlarni yoqing.")
@@ -338,7 +464,6 @@ class OfflineFastBrain(private val context: Context) {
             }
         }
 
-        // 10. Ilovalarni OCHISH
         val explicitOpen = listOf("och", "kir", "ishga tushir", "tushir", "boshla", "ko'rsat", "korsat")
         val softOpen = listOf("yoq", "yo'q")
 
@@ -354,7 +479,6 @@ class OfflineFastBrain(private val context: Context) {
             }
         }
 
-        // 11. Agar foydalanuvchi telefon raqamini ayta turib pauzada uzilib qolgan bo'lsa ("903lik 2144")
         if (parsedPhone is PhoneParseResult.Incomplete && parsedPhone.digits.length in 2..8) {
             CommSessionState.pending = PendingCommAction.ContinuePhone(parsedPhone.digits)
             val rem = 9 - parsedPhone.digits.length
@@ -367,7 +491,7 @@ class OfflineFastBrain(private val context: Context) {
 
         return done(
             "PENDING_AI",
-            "Shepim, bu buyruqni keyingi bosqichda (Gemini AI) ulaymiz. Hozircha qo'ng'iroq, kontakt, SMS, diktovka, ilova ochish, fonar yoki budilnikni sinab ko'ring.",
+            "Shepim, bu buyruqni keyingi bosqichda (Gemini AI) ulaymiz. Hozircha Telegram, WhatsApp, YouTube, qo'ng'iroq, kontakt, SMS yoki ilovalarni sinab ko'ring.",
             false
         )
     }

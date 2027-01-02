@@ -1,10 +1,12 @@
 package uz.hoqonshukur.jarvis.core
 
 import android.content.Context
+import org.json.JSONObject
 
 class JarvisPrefs(context: Context) {
     companion object {
         const val DEFAULT_TTS_SERVER_URL = "https://jarvis-tts-bjpk.onrender.com"
+        private const val KEY_TG_ALIASES = "tg_aliases_json"
     }
 
     private val prefs = context.getSharedPreferences("jarvis_pro_prefs", Context.MODE_PRIVATE)
@@ -27,6 +29,46 @@ class JarvisPrefs(context: Context) {
         }
 
     fun getAssistantName(): String = if (isIrodaMode) "Iroda" else "J.A.R.V.I.S."
+
+    fun saveTelegramAlias(spokenName: String, realHandleOrNick: String) {
+        val key = FuzzyMatcher.phoneticNormalize(spokenName)
+        val value = realHandleOrNick.trim()
+        if (key.isBlank() || value.isBlank()) return
+        val map = getTelegramAliasMap().toMutableMap()
+        map[key] = value
+        val obj = JSONObject()
+        for ((k, v) in map) obj.put(k, v)
+        prefs.edit().putString(KEY_TG_ALIASES, obj.toString()).apply()
+    }
+
+    fun getTelegramAliasMap(): Map<String, String> {
+        val raw = prefs.getString(KEY_TG_ALIASES, "") ?: ""
+        if (raw.isBlank()) return emptyMap()
+        val out = linkedMapOf<String, String>()
+        try {
+            val obj = JSONObject(raw)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optString(k, "").trim()
+                if (k.isNotBlank() && v.isNotBlank()) out[k] = v
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
+    fun resolveTelegramAlias(rawName: String): String? {
+        val map = getTelegramAliasMap()
+        if (map.isEmpty()) return null
+        val norm = FuzzyMatcher.phoneticNormalize(rawName)
+        if (norm.isBlank()) return null
+        map[norm]?.let { return it }
+        for ((k, v) in map) {
+            if (FuzzyMatcher.isNameSimilar(norm, k)) return v
+        }
+        return null
+    }
 }
 
 object JarvisLogBus {
@@ -36,10 +78,29 @@ object JarvisLogBus {
     fun post(entry: String) {
         synchronized(logs) {
             logs.add(entry)
-            if (logs.size > 60) logs.removeAt(0)
+            if (logs.size > 80) logs.removeAt(0)
         }
         listener?.invoke(entry)
     }
 
     fun getHistory(): List<String> = synchronized(logs) { logs.toList() }
+}
+
+object JarvisAsyncSpeaker {
+    @Volatile
+    var mainSpeaker: ((String) -> Unit)? = null
+
+    @Volatile
+    var hudSpeaker: ((String) -> Unit)? = null
+
+    @Volatile
+    var statusUpdater: ((String) -> Unit)? = null
+
+    fun speak(message: String, logTag: String = "ASYNC") {
+        if (message.isBlank()) return
+        JarvisLogBus.post("[$logTag] $message")
+        statusUpdater?.invoke(message)
+        val speaker = hudSpeaker ?: mainSpeaker
+        speaker?.invoke(message)
+    }
 }
