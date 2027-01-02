@@ -235,9 +235,30 @@ class MessengerController(
         }
     }
 
+    // "Shaxsiyga kir" / "Lichkamga kir" / "Shaxsiyimni och"
+    fun handleOpenPersonalTab(): Pair<String, String> {
+        val acc = JarvisAccessibilityService.instance
+            ?: return Pair("NEED_ACCESSIBILITY", "Shepim, shaxsiy chatlarga kirish uchun Maxsus imkoniyatlarni yoqing.")
+        acc.openTelegramFolderTab("personal", readRows = false) { msg ->
+            JarvisAsyncSpeaker.speak(msg, "TG SHAXSIY")
+        }
+        return Pair("TG_OPEN_PERSONAL", "Xo'p shepim, shaxsiy chatlaringizga kiryapman.")
+    }
+
+    // "Guruhlarga kir" / "Guruhlarimga kir" / "Guruppalarimga kir"
+    fun handleOpenGroupsTab(): Pair<String, String> {
+        val acc = JarvisAccessibilityService.instance
+            ?: return Pair("NEED_ACCESSIBILITY", "Shepim, guruhlarga kirish uchun Maxsus imkoniyatlarni yoqing.")
+        acc.openTelegramFolderTab("groups", readRows = false) { msg ->
+            JarvisAsyncSpeaker.speak(msg, "TG GURUHLAR")
+        }
+        return Pair("TG_OPEN_GROUPS", "Xo'p shepim, Telegram guruhlaringizga kiryapman.")
+    }
+
+    // "Shaxsiyimga kimlar yozibdi?" / "Lichkamga kim xabar jo'natgan?"
     fun handleReadPersonalMessages(rawCommand: String): Pair<String, String> {
         val low = rawCommand.lowercase()
-        val forceOpenTelegram = low.contains("kirib") || low.contains("ochib") || low.contains("telegramga")
+        val forceOpenTelegram = low.contains("kirib") || low.contains("ochib") || low.contains("telegramga") || low.contains("telegramda")
         val personal = MessengerInbox.getPersonalMessages()
 
         if (!forceOpenTelegram && personal.isNotEmpty()) {
@@ -259,7 +280,7 @@ class MessengerController(
 
         val acc = JarvisAccessibilityService.instance
         if (acc != null) {
-            acc.readTelegramPersonalUnread { summary ->
+            acc.openTelegramFolderTab("personal", readRows = true) { summary ->
                 JarvisAsyncSpeaker.speak(summary, "TG SHAXSIY")
             }
             return Pair("TG_READ_PERSONAL", "Xo'p shepim, Telegram shaxsiy chatlaringizni tekshiryapman.")
@@ -272,11 +293,32 @@ class MessengerController(
         }
     }
 
+    // "Guruhlarimga kimlar yozibdi?" (umumiy ro'yxat) YOKI "Guruhlarimga kirib Ulfatlar guruhida kimlar yozibdi?" (aniq guruh)
     fun handleReadGroupMessages(rawCommand: String): Pair<String, String> {
         val groupQuery = extractGroupName(rawCommand)
         val inboxMsgs = MessengerInbox.getGroupMessages(groupQuery)
-        val forceOpen = rawCommand.lowercase().contains("kirib") || rawCommand.lowercase().contains("och")
+        val forceOpen = rawCommand.lowercase().contains("kirib") || rawCommand.lowercase().contains("och") || rawCommand.lowercase().contains("telegram")
 
+        // 1. Agar aniq guruh nomi aytilmagan bo'lsa ("guruhlarimga kimlar yozibdi?", "guruppamga kimlar yozibdi?")
+        if (groupQuery.isBlank()) {
+            if (!forceOpen && inboxMsgs.isNotEmpty()) {
+                val grouped = inboxMsgs.groupBy { it.groupName ?: "Guruh" }.entries.take(4)
+                val lines = grouped.map { (gName, list) ->
+                    val latest = list.first()
+                    if (latest.isVoice) "$gName guruhida ${latest.sender} ovozli xabar jo'natibdi"
+                    else "$gName guruhida ${latest.sender}: \"${latest.text.take(70)}\" deb yozibdi"
+                }
+                return Pair("INBOX_GROUPS_ALL", "Shepim, guruhlaringizda: ${lines.joinToString(". ")}.")
+            }
+            val acc = JarvisAccessibilityService.instance
+                ?: return Pair("NEED_ACCESSIBILITY", "Shepim, guruhlarni ko'rish uchun Maxsus imkoniyatlarni yoqing.")
+            acc.openTelegramFolderTab("groups", readRows = true) { summary ->
+                JarvisAsyncSpeaker.speak(summary, "TG GURUHLAR")
+            }
+            return Pair("TG_READ_GROUPS_LIST", "Xo'p shepim, Telegram guruhlaringizni tekshiryapman.")
+        }
+
+        // 2. Aniq guruh nomi aytilgan ("Ulfatlar guruhida kimlar yozibdi?")
         if (!forceOpen && inboxMsgs.isNotEmpty()) {
             val gName = inboxMsgs.first().groupName ?: groupQuery
             val latestFive = inboxMsgs.take(5).reversed()
@@ -296,10 +338,6 @@ class MessengerController(
 
         val acc = JarvisAccessibilityService.instance
             ?: return Pair("NEED_ACCESSIBILITY", "Shepim, guruh xabarlarini o'qish uchun Maxsus imkoniyatlar yoki Xabarlar ruxsatini yoqing.")
-
-        if (groupQuery.isBlank()) {
-            return Pair("GROUP_NO_NAME", "Shepim, qaysi guruh xabarlarini o'qib beray? Masalan: Ulfatlar guruhiga kimlar yozibdi deng.")
-        }
 
         val variants = buildSearchVariants(groupQuery)
         acc.readTelegramGroupMessages(variants) { summary ->
@@ -358,13 +396,27 @@ class MessengerController(
 
     private fun extractGroupName(raw: String): String {
         var s = FuzzyMatcher.normalizeInput(raw)
+        val normPairs = listOf(
+            "guruppalarimga" to "guruhlarimga", "guruppalarga" to "guruhlarga", "guruppalarimda" to "guruhlarimda",
+            "guruppamga" to "guruhimga", "guruppamda" to "guruhimda", "guruppaga" to "guruhiga", "guruppada" to "guruhida", "guruppa" to "guruh",
+            "gruppalarimga" to "guruhlarimga", "gruppalarga" to "guruhlarga", "gruppamga" to "guruhimga", "gruppaga" to "guruhiga", "gruppada" to "guruhida", "gruppa" to "guruh",
+            "guruxlarimga" to "guruhlarimga", "guruxlarga" to "guruhlarga", "guruximda" to "guruhimda", "guruximga" to "guruhimga", "guruxga" to "guruhga", "guruxda" to "guruhda", "gurux" to "guruh"
+        )
+        for ((from, to) in normPairs) s = s.replace(from, to)
+
         val remove = listOf(
             "telegramdagi", "telegramdan", "telegramga", "telegram", "tgda", "tg",
+            "guruhlarimga kirib", "guruhlarga kirib", "guruhlarimga", "guruhlarimda", "guruhlarimdan", "guruhlarim",
+            "guruhlarga", "guruhlarda", "guruhlardan", "guruhlarni", "guruhlar",
+            "guruhimga", "guruhimda", "guruhimdan", "guruhim",
             "guruhiga", "guruhida", "guruhidan", "guruhini", "guruhga", "guruhda", "guruh",
-            "guruppaga", "guruppada", "guruppa", "gruppaga", "gruppada", "gruppasiga", "gruppa",
-            "kimlar yozibdi", "kim yozibdi", "nimalar deb yozibdi", "nima deb yozibdi", "nimalar yozibdi",
-            "nima yozibdi", "nima gap", "o'qib ber", "oqib ber", "o'qi", "oqi", "aytib ber", "ayt", "topib ber", "top",
-            "xabarlarini", "xabarlarni", "habarlarni", "smslarni", "jarvis", "iroda", "shepim", "kirib", "ochib"
+            "deganiga", "deganida", "degani", "degan", "nomli",
+            "kimlar yozibdi", "kimlar yozgan", "kim yozibdi", "kim yozgan",
+            "nimalar deb yozibdi", "nima deb yozibdi", "nimalar yozibdi", "nima yozibdi",
+            "nima gap", "nima yangilik", "o'qib ber", "oqib ber", "o'qi", "oqi",
+            "aytib ber", "ayt", "topib ber", "top", "ko'rsat", "korsat",
+            "xabarlarini", "xabarlarni", "habarlarni", "xabar", "habar", "smslarni", "sms",
+            "jarvis", "iroda", "shepim", "kirib", "ochib", "kir", "och", "yozibdi", "yozgan", "kimlar", "kim"
         )
         for (p in remove) s = s.replace(p, " ")
         return s.split(Regex("""\s+""")).filter { it.length >= 2 }.joinToString(" ").trim()
@@ -377,6 +429,11 @@ class MessengerController(
             Regex("""^(?:jarvis|iroda)?\s*(?:telegramga kirib|telegramga|telegramdan|telegramda|telegram|tgdan|tgda|tg|vatsapga kirib|vatsapdan|vatsapda|vatsap|whatsappdan|whatsappda|whatsapp)?\s*""", RegexOption.IGNORE_CASE),
             ""
         ).trim()
+
+        // "Uy deganiga ertaga ko'rishamiz" -> "Uyga ertaga ko'rishamiz" (matnga "deganiga" kirib qolmasin!)
+        s = s.replace(Regex("""\b(?:deganiga|deganini|degani|degan|ismliga|ismli|nomliga|nomli)\b""", RegexOption.IGNORE_CASE), "ga")
+        s = s.replace(Regex("""\s+ga\b""", RegexOption.IGNORE_CASE), "ga")
+        s = s.replace(Regex("""\s+"""), " ").trim()
 
         val debPattern = Regex(
             """^(.+?)\s+(.+?)\s+deb\s+(?:telegram\s+|vatsap\s+|javob\s+|xabar\s+|sms\s+)?(?:yozvor|yozib yubor|yozib ber|yozib qo'y|yoz|yubor|jo'nat|jonat|tashla|ayt).*$""",
@@ -419,6 +476,7 @@ class MessengerController(
             "telegramga kirib", "telegramga", "telegramdan", "telegramda", "telegram",
             "vatsapga kirib", "vatsapga", "vatsapdan", "vatsapda", "vatsap", "whatsapp",
             "kirib ber", "kirib", "ochib", "raqamiga", "raqamga", "nomeriga", "nomerga",
+            "deganiga", "deganini", "degani", "degan", "ismli", "nomli",
             "javob", "xabar", "habar", "sms", "jarvis", "iroda", "shepim", "iltimos"
         )
         for (p in stripPhrases) q = q.replace(p, " ")

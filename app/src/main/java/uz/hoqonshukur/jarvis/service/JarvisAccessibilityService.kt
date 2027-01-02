@@ -13,6 +13,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import uz.hoqonshukur.jarvis.core.FuzzyMatcher
 import uz.hoqonshukur.jarvis.core.JarvisLogBus
+import kotlin.math.abs
 
 class JarvisAccessibilityService : AccessibilityService() {
 
@@ -26,6 +27,16 @@ class JarvisAccessibilityService : AccessibilityService() {
             "org.telegram.plus",
             "tw.nekomimi.nekogram",
             "org.thunderdog.challegram"
+        )
+
+        private val TG_UI_BLACKLIST = listOf(
+            "hikoya joylash", "yangi hikoya", "add story", "my story", "история", "добавить историю",
+            "yangi xabar", "new message", "новое сообщение", "написать",
+            "qidirish", "qidiruv", "поиск", "search",
+            "barchasi", "shaxsiy", "guruhlar", "kanallar", "o'qilmagan",
+            "chatlar", "kontaktlar", "sozlamalar", "profil",
+            "все чаты", "личные", "группы", "каналы", "чаты", "контакты", "настройки", "профиль",
+            "глобальный поиск", "global search", "global qidiruv", "очистить", "tozalash"
         )
     }
 
@@ -163,6 +174,12 @@ class JarvisAccessibilityService : AccessibilityService() {
         return parts.distinct().joinToString(" | ")
     }
 
+    private fun isBlacklistedUiText(raw: String): Boolean {
+        val low = raw.lowercase().trim()
+        if (low.length < 2) return true
+        return TG_UI_BLACKLIST.any { low == it || (low.length <= it.length + 5 && low.startsWith(it)) }
+    }
+
     private fun clickNodeOrParent(node: AccessibilityNodeInfo?): Boolean {
         var cur = node
         while (cur != null) {
@@ -258,7 +275,7 @@ class JarvisAccessibilityService : AccessibilityService() {
                 n.getBoundsInScreen(r)
                 n.isClickable && n.isVisibleToUser &&
                     r.left >= er.right - 20 &&
-                    kotlin.math.abs(r.centerY() - er.centerY()) < 120 &&
+                    abs(r.centerY() - er.centerY()) < 120 &&
                     r.centerX() > w * 0.78f
             }
             if (rightBtn != null && clickNodeOrParent(rightBtn)) return true
@@ -280,16 +297,34 @@ class JarvisAccessibilityService : AccessibilityService() {
         }
         if (target != null) return clickNodeOrParent(target)
 
+        // Zaxira: yuqori o'ngdagi qidiruv ikonkasini bosish (uch nuqtadan chaproqda)
         val topRight = nodes.filter { n ->
             val r = Rect()
             n.getBoundsInScreen(r)
-            n.isClickable && n.isVisibleToUser && r.centerY() < h * 0.16f && r.centerX() > w * 0.75f
-        }.maxByOrNull { n ->
+            n.isClickable && n.isVisibleToUser && r.centerY() < h * 0.14f && r.centerX() in (w * 0.65f).toInt()..(w * 0.90f).toInt()
+        }.minByOrNull { n ->
             val r = Rect()
             n.getBoundsInScreen(r)
             r.centerX()
         }
         return clickNodeOrParent(topRight)
+    }
+
+    private fun ensureOnTelegramMainList(onReady: () -> Unit) {
+        val inChatOrSearch = findBottomEditable() != null || findTopEditable() != null
+        if (inChatOrSearch) {
+            goBack()
+            mainHandler.postDelayed({
+                if (findBottomEditable() != null || findTopEditable() != null) {
+                    goBack()
+                    mainHandler.postDelayed({ onReady() }, 650)
+                } else {
+                    onReady()
+                }
+            }, 650)
+        } else {
+            onReady()
+        }
     }
 
     fun sendMessageInCurrentChat(messageText: String, onDone: (Boolean, String) -> Unit) {
@@ -358,13 +393,7 @@ class JarvisAccessibilityService : AccessibilityService() {
             return
         }
         mainHandler.postDelayed({
-            val inChat = findBottomEditable() != null
-            if (inChat) {
-                goBack()
-                mainHandler.postDelayed({
-                    startTelegramSearchFlow(queries, 0, onOpened)
-                }, 650)
-            } else {
+            ensureOnTelegramMainList {
                 startTelegramSearchFlow(queries, 0, onOpened)
             }
         }, 1100)
@@ -384,7 +413,7 @@ class JarvisAccessibilityService : AccessibilityService() {
             clickTelegramSearchButton()
             mainHandler.postDelayed({
                 typeAndPickTelegramSearch(queries, index, onOpened)
-            }, 700)
+            }, 750)
         } else {
             typeAndPickTelegramSearch(queries, index, onOpened)
         }
@@ -403,30 +432,37 @@ class JarvisAccessibilityService : AccessibilityService() {
         }
         setNodeText(box, query)
         mainHandler.postDelayed({
-            val h = resources.displayMetrics.heightPixels
+            val dm = resources.displayMetrics
+            val w = dm.widthPixels
+            val h = dm.heightPixels
+            val density = dm.density
             val nodes = collectNodes(rootInActiveWindow)
-            val candidates = mutableListOf<Pair<AccessibilityNodeInfo, String>>()
+            val candidates = mutableListOf<Triple<AccessibilityNodeInfo, String, Int>>()
+
             for (n in nodes) {
                 if (!n.isVisibleToUser || n.isEditable) continue
                 val r = Rect()
                 n.getBoundsInScreen(r)
-                if (r.top < h * 0.14f || r.bottom > h * 0.88f || r.height() < 55) continue
-                val txt = nodeCombinedText(n)
-                if (txt.length < 2) continue
-                val low = txt.lowercase()
-                if (low.startsWith("глобальный поиск") || low.startsWith("global search") || low == "очистить") continue
-                if (n.isClickable || n.parent?.isClickable == true) {
-                    candidates.add(Pair(n, txt))
-                }
+                if (r.top < h * 0.14f || r.bottom > h * 0.88f) continue
+                if (r.height() < (38 * density).toInt() || r.height() > (180 * density).toInt()) continue
+                // Telegram RecyclerListView qatorlari isClickable=false bo'lishi mumkin -> kenglik bo'yicha ham olamiz!
+                val isRowLike = n.isClickable || n.parent?.isClickable == true || r.width() > w * 0.55f
+                if (!isRowLike) continue
+
+                val desc = n.contentDescription?.toString()?.trim().orEmpty()
+                val combined = if (desc.length >= 2) desc else nodeCombinedText(n)
+                if (combined.length < 2 || isBlacklistedUiText(combined)) continue
+                candidates.add(Triple(n, combined, r.top))
             }
 
-            val matched = candidates.firstOrNull { (_, txt) ->
+            val sortedCands = candidates.sortedBy { it.third }
+            val matched = sortedCands.firstOrNull { (_, txt, _) ->
                 FuzzyMatcher.isNameSimilar(query, txt) ||
                     queries.any { qv -> FuzzyMatcher.isNameSimilar(qv, txt) }
             }
 
             if (matched != null) {
-                val label = matched.second.split(" | ").firstOrNull()?.take(40) ?: query
+                val label = matched.second.split(Regex("""[\n|,]+""")).firstOrNull()?.trim()?.take(40) ?: query
                 clickNodeOrParent(matched.first)
                 mainHandler.postDelayed({
                     onOpened(true, label)
@@ -436,7 +472,7 @@ class JarvisAccessibilityService : AccessibilityService() {
             } else {
                 onOpened(false, "Shepim, Telegramda $query nomli chat yoki guruh topilmadi.")
             }
-        }, 1000)
+        }, 1050)
     }
 
     fun sendTelegramViaSearch(
@@ -468,61 +504,125 @@ class JarvisAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun readTelegramPersonalUnread(onDone: (String) -> Unit) {
+    // ==================== SHAXSIY / GURUHLAR PAPKALARIGA KIRISH VA O'QISH ====================
+
+    fun openTelegramFolderTab(
+        folderType: String,   // "personal" yoki "groups"
+        readRows: Boolean,
+        onDone: (String) -> Unit
+    ) {
         if (!launchTelegram()) {
             onDone("Shepim, telefonda Telegram ilovasi topilmadi.")
             return
         }
         mainHandler.postDelayed({
-            if (findBottomEditable() != null) {
-                goBack()
-                mainHandler.postDelayed({ selectShaxsiyTabAndRead(onDone) }, 650)
-            } else {
-                selectShaxsiyTabAndRead(onDone)
+            ensureOnTelegramMainList {
+                selectFolderTabAndProcess(folderType, readRows, onDone)
             }
         }, 1100)
     }
 
-    private fun selectShaxsiyTabAndRead(onDone: (String) -> Unit) {
+    private fun selectFolderTabAndProcess(
+        folderType: String,
+        readRows: Boolean,
+        onDone: (String) -> Unit
+    ) {
         val h = resources.displayMetrics.heightPixels
         val nodes = collectNodes(rootInActiveWindow)
-        val tabKeys = listOf("shaxsiy", "shahsiy", "личные", "личка", "personal", "private")
+        val tabKeys = if (folderType == "groups") {
+            listOf("guruhlar", "guruxlar", "guruh", "группы", "groups")
+        } else {
+            listOf("shaxsiy", "shahsiy", "личные", "личка", "personal", "private")
+        }
+        val sectionName = if (folderType == "groups") "guruhlaringiz" else "shaxsiyingiz"
+
         val tab = nodes.firstOrNull { n ->
             val t = nodeCombinedText(n).lowercase()
             val r = Rect()
             n.getBoundsInScreen(r)
-            n.isVisibleToUser && r.centerY() < h * 0.28f && tabKeys.any { t.contains(it) }
+            n.isVisibleToUser && r.top > h * 0.06f && r.centerY() < h * 0.24f &&
+                tabKeys.any { t.contains(it) }
         }
+
         if (tab != null) {
             clickNodeOrParent(tab)
-            mainHandler.postDelayed({ scanPersonalChatRows(onDone) }, 750)
+            mainHandler.postDelayed({
+                if (readRows) {
+                    scanChatListRows(sectionName, onDone)
+                } else {
+                    onDone("Xo'p bo'ladi shepim, Telegramda $sectionName bo'limiga kirildi.")
+                }
+            }, 850)
         } else {
-            scanPersonalChatRows(onDone)
+            if (readRows) {
+                scanChatListRows(sectionName, onDone)
+            } else {
+                onDone("Xo'p bo'ladi shepim, Telegram ochildi.")
+            }
         }
     }
 
-    private fun scanPersonalChatRows(onDone: (String) -> Unit) {
-        val h = resources.displayMetrics.heightPixels
+    fun readTelegramPersonalUnread(onDone: (String) -> Unit) {
+        openTelegramFolderTab("personal", readRows = true, onDone = onDone)
+    }
+
+    private fun scanChatListRows(sectionName: String, onDone: (String) -> Unit) {
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels
+        val h = dm.heightPixels
+        val density = dm.density
+        val minRowW = (w * 0.62f).toInt()
+        val minRowH = (44 * density).toInt()
+        val maxRowH = (165 * density).toInt()
+
         val nodes = collectNodes(rootInActiveWindow)
-        val unreadRows = mutableListOf<String>()
-        val recentRows = mutableListOf<String>()
-        val seen = mutableSetOf<String>()
+        val rawCandidates = mutableListOf<Pair<Int, String>>()
 
         for (n in nodes) {
-            if (!n.isVisibleToUser || !n.isClickable) continue
+            if (!n.isVisibleToUser || n.isEditable) continue
             val r = Rect()
             n.getBoundsInScreen(r)
-            if (r.top < h * 0.16f || r.bottom > h * 0.92f || r.height() < 75) continue
+            // FAQQAT to'liq kenglikdagi chat qatorlari ("Hikoya joylash" FAB va pastki menyu tushmaydi!)
+            if (r.width() < minRowW || r.height() < minRowH || r.height() > maxRowH) continue
+            if (r.top < h * 0.16f || r.bottom > h * 0.87f) continue
+
             val desc = n.contentDescription?.toString()?.trim().orEmpty()
-            val combined = if (desc.length >= 4) desc else nodeCombinedText(n)
-            if (combined.length < 4 || !seen.add(combined)) continue
+            val txt = n.text?.toString()?.trim().orEmpty()
+            val combined = when {
+                desc.length >= txt.length && desc.length >= 3 -> desc
+                txt.length >= 3 -> txt
+                else -> nodeCombinedText(n)
+            }
+            if (combined.length < 3 || isBlacklistedUiText(combined)) continue
+            rawCandidates.add(Pair(r.top, combined))
+        }
 
-            val low = combined.lowercase()
-            val isUnread = low.contains("непрочитан") || low.contains("unread") ||
-                low.contains("o'qilmagan") || Regex("""\b\d+\s*(?:новы|unread|сообщ)""").containsMatchIn(low)
+        // Yuqoridan pastga saralash va bir xil Y koordinatadagi dublikat containerlarni birlashtirish
+        val sorted = rawCandidates.sortedBy { it.first }
+        val deduped = mutableListOf<Pair<Int, String>>()
+        for ((topY, text) in sorted) {
+            val prev = deduped.lastOrNull()
+            if (prev != null && abs(topY - prev.first) < (24 * density).toInt()) {
+                if (text.length > prev.second.length) {
+                    deduped[deduped.lastIndex] = Pair(topY, text)
+                }
+            } else {
+                deduped.add(Pair(topY, text))
+            }
+        }
 
-            val cleaned = cleanTelegramRowPreview(combined)
-            if (cleaned.isBlank()) continue
+        val unreadRows = mutableListOf<String>()
+        val recentRows = mutableListOf<String>()
+
+        for ((_, rawRow) in deduped) {
+            val low = rawRow.lowercase()
+            val isUnread = low.contains("o'qilmagan") || low.contains("oqilmagan") ||
+                low.contains("непрочитан") || low.contains("unread") ||
+                Regex("""\b\d+\s*(?:ta\s*)?(?:o'qilmagan|oqilmagan|yangi\s*xabar|новы|unread|сообщ)""").containsMatchIn(low)
+
+            val cleaned = cleanTelegramRowPreview(rawRow)
+            if (cleaned.isBlank() || isBlacklistedUiText(cleaned)) continue
+
             if (isUnread) {
                 unreadRows.add(cleaned)
             } else if (recentRows.size < 4) {
@@ -532,36 +632,57 @@ class JarvisAccessibilityService : AccessibilityService() {
 
         if (unreadRows.isNotEmpty()) {
             val top = unreadRows.take(4)
-            val firstName = top.first().substringBefore(":").substringBefore(",").trim()
+            val firstName = top.first().substringBefore(" — ").substringBefore(":").trim()
             if (firstName.isNotBlank()) {
                 MessengerInbox.lastActiveSender = firstName
                 MessengerInbox.lastActiveApp = "Telegram"
             }
-            onDone("Shepim, shaxsiyingizda ${unreadRows.size} ta o'qilmagan chat bor: ${top.joinToString(". ")}.")
+            onDone("Shepim, ${sectionName}da ${unreadRows.size} ta o'qilmagan xabar bor: ${top.joinToString(". ")}.")
         } else if (recentRows.isNotEmpty()) {
-            val firstName = recentRows.first().substringBefore(":").substringBefore(",").trim()
+            val top = recentRows.take(3)
+            val firstName = top.first().substringBefore(" — ").substringBefore(":").trim()
             if (firstName.isNotBlank()) {
                 MessengerInbox.lastActiveSender = firstName
                 MessengerInbox.lastActiveApp = "Telegram"
             }
-            onDone("Shepim, shaxsiyingizdagi oxirgi xabarlar: ${recentRows.take(3).joinToString(". ")}.")
+            onDone("Shepim, ${sectionName}dagi oxirgi chatlar: ${top.joinToString(". ")}.")
         } else {
-            onDone("Shepim, shaxsiy chatlarda o'qish uchun xabar topilmadi.")
+            onDone("Shepim, ${sectionName} bo'limi ochildi, lekin ekrandan chat matnlari o'qilmadi.")
+        }
+    }
+
+    private fun formatLinksForSpeech(s: String): String {
+        return Regex("""https?://\S+""", RegexOption.IGNORE_CASE).replace(s) { m ->
+            val u = m.value.lowercase()
+            when {
+                u.contains("instagram.com") -> "Instagram havolasi"
+                u.contains("youtube.com") || u.contains("youtu.be") -> "YouTube havolasi"
+                u.contains("t.me") -> "Telegram havolasi"
+                else -> "havola"
+            }
         }
     }
 
     private fun cleanTelegramRowPreview(raw: String): String {
-        val parts = raw.split(Regex("""[\n|,]+"""))
-            .map { it.trim() }
+        val withLinks = formatLinksForSpeech(raw)
+        val noiseRx = Regex(
+            """^(?:\d{1,2}:\d{2}|\d{1,2}-[a-zа-я']+|jum|pay|chor|sesh|dush|shan|yak|вт|ср|чт|пт|сб|вс|пн|вчера|сегодня|kecha|bugun|o'qildi|yuborildi|прочитано|отправлено|ovozi o'chirilgan|без звука|muted)$""",
+            RegexOption.IGNORE_CASE
+        )
+        val unreadNoiseRx = Regex(
+            """\b\d+\s*(?:ta\s*)?(?:o'qilmagan|oqilmagan|yangi\s*xabar|непрочитан\S*|unread\S*|сообщен\S*)\b""",
+            RegexOption.IGNORE_CASE
+        )
+
+        val parts = withLinks.split(Regex("""[\n|,]+"""))
+            .map { unreadNoiseRx.replace(it, "").trim() }
             .filter { p ->
-                p.isNotEmpty() &&
-                    !Regex("""^\d{1,2}:\d{2}$""").matches(p) &&
-                    !Regex("""^(?:вт|ср|чт|пт|сб|вс|пн|вчера|сегодня)$""", RegexOption.IGNORE_CASE).matches(p)
+                p.isNotEmpty() && !noiseRx.matches(p) && !isBlacklistedUiText(p) && !Regex("""^\d{1,3}$""").matches(p)
             }
         if (parts.isEmpty()) return ""
-        val name = parts.first().take(30)
-        val preview = parts.drop(1).firstOrNull()?.take(70).orEmpty()
-        return if (preview.isNotBlank()) "$name: $preview" else name
+        val name = parts.first().take(34)
+        val preview = parts.drop(1).firstOrNull()?.take(75).orEmpty()
+        return if (preview.isNotBlank()) "$name — $preview" else name
     }
 
     fun readTelegramGroupMessages(groupQueries: List<String>, onDone: (String) -> Unit) {
@@ -580,7 +701,9 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     private fun parseVisibleGroupMessages(groupLabel: String): String {
-        val h = resources.displayMetrics.heightPixels
+        val dm = resources.displayMetrics
+        val h = dm.heightPixels
+        val density = dm.density
         val nodes = collectNodes(rootInActiveWindow)
         val rawItems = mutableListOf<Pair<Int, String>>()
         val seen = mutableSetOf<String>()
@@ -589,13 +712,13 @@ class JarvisAccessibilityService : AccessibilityService() {
             if (!n.isVisibleToUser || n.isEditable) continue
             val r = Rect()
             n.getBoundsInScreen(r)
-            if (r.top < h * 0.13f || r.bottom > h * 0.86f || r.height() < 40) continue
+            if (r.top < h * 0.13f || r.bottom > h * 0.86f || r.height() < (30 * density).toInt()) continue
             val desc = n.contentDescription?.toString()?.trim().orEmpty()
             val txt = n.text?.toString()?.trim().orEmpty()
             val body = if (desc.length >= txt.length) desc else txt
-            if (body.length < 3 || !seen.add(body)) continue
+            if (body.length < 3 || isBlacklistedUiText(body) || !seen.add(body)) continue
             if (Regex("""^\d{1,2}:\d{2}$""").matches(body)) continue
-            if (Regex("""^\d{1,2}\s+[а-яa-z']+""", RegexOption.IGNORE_CASE).matches(body) && body.length < 16) continue
+            if (Regex("""^\d{1,2}\s+[а-яa-z'-]+$""", RegexOption.IGNORE_CASE).matches(body) && body.length < 18) continue
             rawItems.add(Pair(r.top, body))
         }
 
@@ -612,20 +735,22 @@ class JarvisAccessibilityService : AccessibilityService() {
                 low.contains("ovozli xabar") || low.contains("аудиосообщение")
             val isReply = low.contains("в ответ") || low.contains("reply to") || low.contains("ответ на") || low.contains("javob")
 
-            val cleaned = item
+            val cleaned = formatLinksForSpeech(item)
                 .replace(Regex("""\b\d{1,2}:\d{2}\b"""), "")
                 .replace("Прочитано", "", ignoreCase = true)
                 .replace("Отправлено", "", ignoreCase = true)
                 .replace("Получено", "", ignoreCase = true)
+                .replace("O'qildi", "", ignoreCase = true)
+                .replace("Yuborildi", "", ignoreCase = true)
                 .replace(Regex("""\s+"""), " ")
                 .trim()
-                .take(120)
+                .take(125)
 
             if (cleaned.isBlank()) continue
             if (isVoice) {
                 hasVoice = true
                 val author = cleaned.substringBefore(",").substringBefore(":").take(28).trim()
-                if (author.isNotBlank() && !author.lowercase().contains("голосовое") && !author.lowercase().contains("voice")) {
+                if (author.isNotBlank() && !author.lowercase().contains("голосовое") && !author.lowercase().contains("ovozli") && !author.lowercase().contains("voice")) {
                     sentences.add("$author ovozli xabar jo'natibdi")
                 } else {
                     sentences.add("Ovozli xabar jo'natilibdi")

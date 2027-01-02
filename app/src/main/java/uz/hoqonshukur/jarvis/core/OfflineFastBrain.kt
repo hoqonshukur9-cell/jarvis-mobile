@@ -112,9 +112,16 @@ class OfflineFastBrain(private val context: Context) {
             "teligram" to "telegram", "telegrom" to "telegram", "tiligram" to "telegram", "телеграм" to "telegram",
             "teligramga" to "telegramga", "teligramdan" to "telegramdan", "teligramda" to "telegramda",
             "vatsapp" to "vatsap", "ватсап" to "vatsap", "watsap" to "vatsap", "whatsapp" to "vatsap",
-            "shahsiyimga" to "shaxsiyimga", "shahsiy" to "shaxsiy", "lichkamga" to "shaxsiyimga", "lichka" to "shaxsiy",
-            "guruppaga" to "guruhiga", "guruppada" to "guruhida", "guruppa" to "guruh",
+            "shahsiyimga" to "shaxsiyimga", "shahsiyga" to "shaxsiyga", "shahsiyimda" to "shaxsiyimda",
+            "shahsiymga" to "shaxsiyimga", "shahsiy" to "shaxsiy", "shaxsiyimni" to "shaxsiy",
+            "lichkamga" to "shaxsiyimga", "lichkaga" to "shaxsiyga", "lichkamda" to "shaxsiyimda",
+            "lichkani" to "shaxsiy", "lichkalar" to "shaxsiy", "lichka" to "shaxsiy",
+            "guruppalarimga" to "guruhlarimga", "guruppalarga" to "guruhlarga", "guruppalarimda" to "guruhlarimda",
+            "guruppamga" to "guruhimga", "guruppamda" to "guruhimda", "guruppaga" to "guruhiga", "guruppada" to "guruhida", "guruppa" to "guruh",
+            "gruppalarimga" to "guruhlarimga", "gruppalarga" to "guruhlarga", "gruppamga" to "guruhimga",
             "gruppaga" to "guruhiga", "gruppada" to "guruhida", "gruppa" to "guruh",
+            "guruxlarimga" to "guruhlarimga", "guruxlarga" to "guruhlarga", "guruximga" to "guruhimga",
+            "guruximda" to "guruhimda", "guruxga" to "guruhga", "guruxda" to "guruhda", "gurux" to "guruh",
             "yutub" to "youtube", "yutubda" to "youtubeda", "yutubdan" to "youtubedan", "ютуб" to "youtube",
             "instagrom" to "instagram", "инстаграм" to "instagram", "rils" to "reels", "shorts" to "reels",
             "qoshiq" to "qo'shiq", "qoshigini" to "qo'shig'ini", "ashula" to "qo'shiq", "muzika" to "qo'shiq",
@@ -229,18 +236,33 @@ class OfflineFastBrain(private val context: Context) {
             return done(tag, reply, true)
         }
 
+        val hasReadQuestion = text.contains("kim") || text.contains("nima") || text.contains("o'qi") || text.contains("oqi") ||
+            text.contains("ayt") || text.contains("keldi") || text.contains("yozibdi") || text.contains("yozgan") ||
+            text.contains("jo'natgan") || text.contains("jonatgan") || text.contains("gap")
+        val hasOpenNav = text.contains("kir") || text.contains("och") || text.contains("o't") || text.contains("ot") ||
+            text.contains("ko'rsat") || text.contains("korsat")
+
+        // Shaxsiy / Lichka: xabarlarni o'qish YOKI to'g'ridan-to'g'ri Shaxsiy bo'limiga kirish
         val isReadPersonal = (text.contains("shaxsiy") || text.contains("menga kim") || text.contains("kimlar yoz") || text.contains("oxirgi xabar")) &&
-            (text.contains("yoz") || text.contains("o'qi") || text.contains("oqi") || text.contains("ayt") || text.contains("keldi") || text.contains("xabar")) &&
+            (hasReadQuestion || text.contains("xabar")) &&
             !text.contains("guruh")
         if (isReadPersonal) {
             val (tag, reply) = messenger.handleReadPersonalMessages(effectiveInput)
             return done(tag, reply, true)
         }
+        if (text.contains("shaxsiy") && hasOpenNav && !text.contains("guruh") && !text.contains("yop")) {
+            val (tag, reply) = messenger.handleOpenPersonalTab()
+            return done(tag, reply, true)
+        }
 
-        val isReadGroup = text.contains("guruh") &&
-            (text.contains("kim") || text.contains("nima") || text.contains("o'qi") || text.contains("oqi") || text.contains("ayt") || text.contains("yozibdi"))
+        // Guruhlar: aniq guruhni yoki barcha guruhlarni o'qish YOKI Guruhlar bo'limiga kirish
+        val isReadGroup = text.contains("guruh") && (hasReadQuestion || text.contains("xabar"))
         if (isReadGroup) {
             val (tag, reply) = messenger.handleReadGroupMessages(effectiveInput)
+            return done(tag, reply, true)
+        }
+        if (text.contains("guruh") && hasOpenNav && !text.contains("yop")) {
+            val (tag, reply) = messenger.handleOpenGroupsTab()
             return done(tag, reply, true)
         }
 
