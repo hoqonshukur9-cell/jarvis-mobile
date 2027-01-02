@@ -54,6 +54,37 @@ object UzbekTextNormalizer {
         return parts.joinToString(" ")
     }
 
+    private fun readDigitGroup(group: String): String {
+        val clean = group.filter { it.isDigit() }
+        if (clean.isEmpty()) return ""
+        val leadingZeros = clean.takeWhile { it == '0' }.length
+        if (leadingZeros == clean.length) {
+            return List(leadingZeros) { "nol" }.joinToString(" ")
+        }
+        val prefix = if (leadingZeros > 0) List(leadingZeros) { "nol" }.joinToString(" ") + " " else ""
+        val rest = clean.drop(leadingZeros).toLongOrNull() ?: 0L
+        return (prefix + numberToUzbek(rest)).trim()
+    }
+
+    private fun readPhoneNumber(rawPhone: String): String {
+        val digits = rawPhone.filter { it.isDigit() }
+        if (digits.length == 12 && digits.startsWith("998")) {
+            val op = digits.substring(3, 5)
+            val p1 = digits.substring(5, 8)
+            val p2 = digits.substring(8, 10)
+            val p3 = digits.substring(10, 12)
+            return "plyus to\u02BBqqiz yuz to\u02BBqson sakkiz, ${readDigitGroup(op)}, ${readDigitGroup(p1)}, ${readDigitGroup(p2)}, ${readDigitGroup(p3)}"
+        }
+        if (digits.length == 9) {
+            val op = digits.substring(0, 2)
+            val p1 = digits.substring(2, 5)
+            val p2 = digits.substring(5, 7)
+            val p3 = digits.substring(7, 9)
+            return "${readDigitGroup(op)}, ${readDigitGroup(p1)}, ${readDigitGroup(p2)}, ${readDigitGroup(p3)}"
+        }
+        return digits.map { ch -> numberToUzbek((ch - '0').toLong()) }.joinToString(" ")
+    }
+
     fun normalizeUzbekLetters(input: String): String {
         var s = input
         // Barcha o' va g' ko'rinishlarini rasmiy Unicode oʻ va gʻ ga o'tkazish
@@ -75,6 +106,11 @@ object UzbekTextNormalizer {
             .replace("WiFi", "vay-fay", ignoreCase = true)
             .replace("SMS", "es-em-es", ignoreCase = true)
             .replace("HUD", "xud", ignoreCase = true)
+
+        // Telefon raqami formati: +998 90 123 45 67 -> guruhlab o'qish
+        s = Regex("""\+998[\s\-]?\d{2}[\s\-]?\d{3}[\s\-]?\d{2}[\s\-]?\d{2}""").replace(s) { m ->
+            readPhoneNumber(m.value)
+        }
 
         // Soat formati: 13:18 -> oʻn uch oʻn sakkiz, 07:05 -> yetti nol besh, 07:00 -> yetti
         s = Regex("""\b(\d{1,2}):(\d{2})\b""").replace(s) { m ->

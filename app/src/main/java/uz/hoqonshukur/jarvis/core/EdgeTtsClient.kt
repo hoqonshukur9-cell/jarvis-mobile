@@ -29,24 +29,47 @@ class EdgeTtsClient(context: Context) {
     private val prefs = JarvisPrefs(context.applicationContext)
     private val cacheDir = File(context.cacheDir, "jarvis_tts_cache_v3").apply { mkdirs() }
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val prewarmExecutor = Executors.newSingleThreadExecutor()
 
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .build()
+
+    private val prewarmClient = OkHttpClient.Builder()
+        .connectTimeout(35, TimeUnit.SECONDS)
+        .readTimeout(40, TimeUnit.SECONDS)
         .writeTimeout(10, TimeUnit.SECONDS)
         .build()
 
     @Volatile
+    private var lastPrewarmAtMs = 0L
+
+    @Volatile
     private var cancelled = false
 
-    fun prewarm() {
+    fun prewarm(force: Boolean = false) {
         val baseUrl = prefs.ttsServerUrl
         if (baseUrl.isBlank()) return
-        ioExecutor.execute {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastPrewarmAtMs < 240_000L) return
+        lastPrewarmAtMs = now
+        prewarmExecutor.execute {
+            val t0 = System.currentTimeMillis()
             try {
                 val req = Request.Builder().url("$baseUrl/health").get().build()
-                httpClient.newCall(req).execute().use { _ -> }
-            } catch (_: Exception) {
+                prewarmClient.newCall(req).execute().use { resp ->
+                    val ms = System.currentTimeMillis() - t0
+                    if (resp.isSuccessful) {
+                        JarvisLogBus.post("[OVOZ] Render server uyg'oq (${ms}ms)")
+                    } else {
+                        JarvisLogBus.post("[OVOZ] Render /health HTTP ${resp.code}")
+                    }
+                }
+            } catch (e: Exception) {
+                lastPrewarmAtMs = 0L
+                JarvisLogBus.post("[OVOZ] Render uyg'otish kutmoqda: ${e.message}")
             }
         }
     }

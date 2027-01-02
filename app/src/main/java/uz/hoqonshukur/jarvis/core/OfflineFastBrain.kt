@@ -15,6 +15,7 @@ class OfflineFastBrain(private val context: Context) {
     private val prefs = JarvisPrefs(context)
     private val sys = SystemController(context)
     private val apps = AppController(context)
+    private val comm = CommunicationController(context)
 
     fun processBest(candidates: List<String>): Pair<String, BrainResult> {
         if (candidates.isEmpty()) {
@@ -40,6 +41,11 @@ class OfflineFastBrain(private val context: Context) {
 
         if (text.isBlank()) {
             return done("EMPTY", "Eshitmadim shepim, qayta ayting.", false)
+        }
+
+        // 0. Faol suhbat holati (2 bosqichli SMS / Tasdiqlash / Diktovka)
+        comm.handlePendingIfAny(rawInput)?.let { (tag, reply) ->
+            return done(tag, reply, true)
         }
 
         // 1. Shaxsiyat va salomlashuv
@@ -83,6 +89,46 @@ class OfflineFastBrain(private val context: Context) {
             } else {
                 done("TORCH_ON", sys.setFlashlight(true))
             }
+        }
+
+        // 3.5. Ovozli aloqa: Kontakt saqlash, SMS, Diktovka, Raqam qidirish, Qo'ng'iroq
+        val isSaveContact = (text.contains("saqla") || text.contains("yozib qo'y") || text.contains("yozib qoy") || text.contains("yangi kontakt")) &&
+            (text.contains("kontakt") || text.contains("raqam") || text.contains("nomer") || text.contains("deb") || comm.extractPhoneFromText(rawInput) != null)
+        if (isSaveContact) {
+            val (tag, reply) = comm.saveContact(rawInput)
+            return done(tag, reply, true)
+        }
+
+        val isSmsSend = (text.contains("sms") || text.contains("смс") || text.contains("xabar") || text.contains("habar")) &&
+            (text.contains("yoz") || text.contains("yubor") || text.contains("jo'nat") || text.contains("jonat") || text.contains("tashla"))
+        if (isSmsSend) {
+            val (tag, reply) = comm.startSmsCommand(rawInput)
+            return done(tag, reply, true)
+        }
+
+        val isDictation = text.startsWith("diktovka") || text.contains("diktovka") || text.contains("diktatsiya") ||
+            text.startsWith("matn yoz") || text.startsWith("yozib ol") || text.contains("buferga ol")
+        if (isDictation) {
+            val (tag, reply) = comm.handleDictationCommand(rawInput)
+            return done(tag, reply, true)
+        }
+
+        val isContactLookup = (text.contains("raqami") || text.contains("raqamini") || text.contains("nomeri") || text.contains("nomerini")) &&
+            (text.contains("nima") || text.contains("ayt") || text.contains("top") || text.contains("qaysi") || text.contains("ber"))
+        if (isContactLookup) {
+            val (tag, reply) = comm.lookupContact(rawInput)
+            return done(tag, reply, true)
+        }
+
+        val isCallCmd = text.contains("qo'ng'iroq qil") || text.contains("qongiroq qil") || text.contains("qo'ng'iroq") || text.contains("qongiroq") ||
+            text.contains("telefon qil") || text.contains("tel qil") || text.contains("zvonok") || text.contains("pozvoni") ||
+            (text.contains("ter") && comm.extractPhoneFromText(rawInput) != null)
+        val isJustOpenPhoneApp = (text.contains("telefon") || text.contains("qo'ng'iroq")) &&
+            (text.contains("och") || text.contains("kir") || text.contains("yop")) &&
+            !text.contains("qil") && comm.extractPhoneFromText(rawInput) == null
+        if (isCallCmd && !isJustOpenPhoneApp) {
+            val (tag, reply) = comm.makeCall(rawInput)
+            return done(tag, reply, true)
         }
 
         // 4. Batareya va Soat
@@ -189,7 +235,7 @@ class OfflineFastBrain(private val context: Context) {
 
         return done(
             "PENDING_AI",
-            "Shepim, bu buyruqni keyingi bosqichda (qo'ng'iroq, SMS va Gemini AI) ulaymiz. Hozircha ilova ochish, yopish, fonar, zaryad yoki budilnikni sinab ko'ring.",
+            "Shepim, bu buyruqni keyingi bosqichda (Gemini AI) ulaymiz. Hozircha qo'ng'iroq, kontakt, SMS, diktovka, ilova ochish, fonar yoki budilnikni sinab ko'ring.",
             false
         )
     }

@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
@@ -43,6 +44,26 @@ class JarvisAccessibilityService : AccessibilityService() {
     fun goHome(): Boolean = performGlobalAction(GLOBAL_ACTION_HOME)
 
     fun goBack(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
+
+    fun pasteTextIntoFocusedField(text: String): Boolean {
+        return try {
+            val focused = findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+            if (!focused.isEditable) return false
+            val existing = focused.text?.toString().orEmpty()
+            val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) focused.hintText?.toString().orEmpty() else ""
+            val base = if (existing.isNotBlank() && existing != hint) "$existing " else ""
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, base + text)
+            }
+            if (focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                true
+            } else {
+                focused.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     fun closeCurrentApp(deepClose: Boolean = true): Boolean {
         if (!deepClose) return goHome()

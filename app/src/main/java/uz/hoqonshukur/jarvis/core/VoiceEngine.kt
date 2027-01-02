@@ -41,9 +41,9 @@ class VoiceEngine(private val context: Context) {
         prewarmServer()
     }
 
-    fun prewarmServer() {
+    fun prewarmServer(force: Boolean = false) {
         if (isNetworkAvailable()) {
-            edgeTts.prewarm()
+            edgeTts.prewarm(force)
         }
     }
 

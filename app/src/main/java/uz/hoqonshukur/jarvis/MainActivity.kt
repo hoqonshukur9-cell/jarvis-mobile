@@ -55,13 +55,9 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread { appendLog(entry) }
         }
 
-        appendLog("[TIZIM] J.A.R.V.I.S. Mobile v1.5 PRO tayyor.")
-        val url = prefs.ttsServerUrl
-        if (url.isBlank()) {
-            appendLog("[OVOZ] Render URL kiritilmagan -> Ruxsatlar -> 5. Ovoz serveri")
-        } else {
-            appendLog("[OVOZ] Render Neural TTS ulangan: $url")
-        }
+        appendLog("[TIZIM] J.A.R.V.I.S. Mobile v1.6 PRO tayyor.")
+        appendLog("[OVOZ] Render Neural TTS: ${prefs.ttsServerUrl} (uyg'otilmoqda...)")
+        voiceEngine.prewarmServer(force = true)
     }
 
     override fun onResume() {
@@ -70,6 +66,7 @@ class MainActivity : AppCompatActivity() {
         JarvisHudService.syncMode(prefs.isIrodaMode)
         updateModeButton()
         refreshStatusBadges()
+        voiceEngine.prewarmServer(force = false)
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -97,7 +94,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
         }
         val subtitle = TextView(this).apply {
-            text = "Muallif: Hoqon Shukur  •  v1.5 PRO (Render Sof Oʻzbekcha)"
+            text = "Muallif: Hoqon Shukur  •  v1.6 PRO (Aloqa • SMS • Ovoz)"
             textSize = 12f
             setTextColor(Color.parseColor("#7AA2C7"))
             gravity = Gravity.CENTER
@@ -157,7 +154,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(10), 0, dp(8))
         }
         val inputBox = EditText(this).apply {
-            hint = "Sinash: gemini och / soat nechchi bo'ldi..."
+            hint = "Sinash: 90 123 45 67 ga tel qil / Azizbekka SMS yoz..."
             setHintTextColor(Color.parseColor("#4B6B88"))
             setTextColor(Color.WHITE)
             textSize = 13.5f
@@ -249,9 +246,12 @@ class MainActivity : AppCompatActivity() {
         val micOk = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val overlayOk = Settings.canDrawOverlays(this)
         val accOk = JarvisAccessibilityService.instance != null
+        val commOk = ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
         val ttsOk = prefs.ttsServerUrl.isNotBlank()
-        permBadge.text = "Mik:${if (micOk) "✓" else "✗"} • HUD:${if (overlayOk) "✓" else "✗"} • Acc:${if (accOk) "✓" else "✗"} • Ovoz:${if (ttsOk) "✓" else "✗"}"
-        permBadge.setTextColor(if (micOk && overlayOk && accOk && ttsOk) Color.parseColor("#22C55E") else Color.parseColor("#FBBF24"))
+        permBadge.text = "Mik:${if (micOk) "✓" else "✗"} • HUD:${if (overlayOk) "✓" else "✗"} • Acc:${if (accOk) "✓" else "✗"} • Tel:${if (commOk) "✓" else "✗"} • Ovoz:${if (ttsOk) "✓" else "✗"}"
+        permBadge.setTextColor(if (micOk && overlayOk && accOk && commOk && ttsOk) Color.parseColor("#22C55E") else Color.parseColor("#FBBF24"))
         hudBtn.text = if (JarvisHudService.isRunning) "HUD O'chir" else "HUD Yoq"
     }
 
@@ -305,7 +305,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showPermissionsDialog() {
         val items = arrayOf(
-            "1. Mikrofon va Kamera ruxsati",
+            "1. Mikrofon, Telefon, Kontakt va SMS ruxsatlari",
             "2. Suzuvchi HUD (Boshqa ilovalar ustida)",
             "3. Maxsus imkoniyatlar (Ilovalarni yopish uchun)",
             "4. Sinov buyruqlari ro'yxati",
@@ -327,7 +327,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showTtsServerDialog() {
         val input = EditText(this).apply {
-            hint = "https://jarvis-tts.onrender.com"
+            hint = JarvisPrefs.DEFAULT_TTS_SERVER_URL
             setText(prefs.ttsServerUrl)
             isSingleLine = true
             setPadding(dp(16), dp(12), dp(16), dp(12))
@@ -339,7 +339,7 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Saqlash va Sinash") { _, _ ->
                 prefs.ttsServerUrl = input.text.toString()
                 refreshStatusBadges()
-                voiceEngine.prewarmServer()
+                voiceEngine.prewarmServer(force = true)
                 appendLog("[OVOZ] Yangi server: ${prefs.ttsServerUrl}")
                 voiceEngine.speak("Assalomu alaykum shepim! Sof o'zbekcha ovoz tizimi muvaffaqiyatli ulandi.")
             }
@@ -349,26 +349,32 @@ class MainActivity : AppCompatActivity() {
 
     private fun showCommandsHelp() {
         val help = """
-            • Ilova ochish: Telegramdi / Gemini / Hemis och
-            • Ilova yopish: Telegramdi yop / o'chir / chiqib ket
-            • Hamma ilovalarni yop / Bosh ekranga chiq
-            • Fonar: Fanardi och / yoq / yop / o'chir
-            • Internetni yoq / Wi-Fi
-            • Zaryadim qancha qoldi? / Soat nechchi bo'ldi?
-            • Soat 7:30 ga budilnik qo'y
-            • Ovozni ko'tar / pasaytir / o'chir
+            • Qo'ng'iroq: 90 123 45 67 ga tel qil / Azizbekka qo'ng'iroq qil
+            • Kontakt saqlash: 90 123 45 67 ni Azizbek deb saqla
+            • Raqam so'rash: Azizbekning raqami nima?
+            • SMS: Azizbekka SMS yoz salom qalaysan (yoki faqat: Azizbekka SMS yoz)
+            • Diktovka: Diktovka salom hammaga (buferga / faol maydonga yozadi)
+            • Ilova ochish/yopish: Telegramdi / Gemini / Hemis och | yop
+            • Fonar: Fanardi och / yop | Internet / Wi-Fi
+            • Zaryad / Soat / Budilnik / Ovoz
             • Iroda rejimiga o't / Jarvis rejimiga o't
-            • Seni kim yaratgan?
         """.trimIndent()
         AlertDialog.Builder(this)
-            .setTitle("v1.5 PRO Buyruqlar")
+            .setTitle("v1.6 PRO Buyruqlar")
             .setMessage(help)
             .setPositiveButton("Tushunarli", null)
             .show()
     }
 
     private fun requestBasicPermissions() {
-        val needed = mutableListOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+        val needed = mutableListOf(
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.CAMERA,
+            Manifest.permission.CALL_PHONE,
+            Manifest.permission.READ_CONTACTS,
+            Manifest.permission.WRITE_CONTACTS,
+            Manifest.permission.SEND_SMS
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             needed.add(Manifest.permission.POST_NOTIFICATIONS)
         }

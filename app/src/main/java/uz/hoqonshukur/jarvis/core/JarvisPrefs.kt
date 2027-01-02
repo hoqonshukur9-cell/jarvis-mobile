@@ -3,6 +3,10 @@ package uz.hoqonshukur.jarvis.core
 import android.content.Context
 
 class JarvisPrefs(context: Context) {
+    companion object {
+        const val DEFAULT_TTS_SERVER_URL = "https://jarvis-tts-bjpk.onrender.com"
+    }
+
     private val prefs = context.getSharedPreferences("jarvis_pro_prefs", Context.MODE_PRIVATE)
 
     var isIrodaMode: Boolean
@@ -10,7 +14,10 @@ class JarvisPrefs(context: Context) {
         set(value) = prefs.edit().putBoolean("iroda_mode", value).apply()
 
     var ttsServerUrl: String
-        get() = prefs.getString("tts_server_url", "")?.trim()?.trimEnd('/') ?: ""
+        get() {
+            val saved = prefs.getString("tts_server_url", "")?.trim()?.trimEnd('/').orEmpty()
+            return if (saved.isBlank()) DEFAULT_TTS_SERVER_URL else saved
+        }
         set(value) {
             var clean = value.trim().trimEnd('/')
             if (clean.isNotEmpty() && !clean.startsWith("http://") && !clean.startsWith("https://")) {
